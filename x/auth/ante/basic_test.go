@@ -201,16 +201,22 @@ func TestTxHeightTimeoutDecorator(t *testing.T) {
 		timeoutTimestamp time.Time
 		timestamp        time.Time
 		expectedErr      error
+		checkTx          bool
+		initialBlock     bool
 	}{
-		{"default value", 0, 10, time.Time{}, time.Time{}, nil},
-		{"no timeout (greater height)", 15, 10, time.Time{}, time.Time{}, nil},
-		{"no timeout (same height)", 10, 10, time.Time{}, time.Time{}, nil},
-		{"timeout (smaller height)", 9, 10, time.Time{}, time.Time{}, sdkerrors.ErrTxTimeoutHeight},
-		{"no timeout (timeout after timestamp)", 0, 20, currentTime.Add(time.Minute), currentTime, nil},
-		{"no timeout (current time)", 0, 20, currentTime, currentTime, nil},
-		{"timeout before timestamp", 0, 20, currentTime, currentTime.Add(time.Minute), sdkerrors.ErrTxTimeout},
-		{"tx contain both timeouts, timeout (timeout before timestamp)", 15, 10, currentTime, currentTime.Add(time.Minute), sdkerrors.ErrTxTimeout},
-		{"tx contain both timeout, no timeout", 15, 10, currentTime.Add(time.Minute), currentTime, nil},
+		{"default value", 0, 10, time.Time{}, time.Time{}, nil, false, false},
+		{"no timeout (greater height)", 15, 10, time.Time{}, time.Time{}, nil, false, false},
+		{"no timeout (same height)", 10, 10, time.Time{}, time.Time{}, nil, false, false},
+		{"timeout during CheckTx (same height)", 10, 10, time.Time{}, time.Time{}, sdkerrors.ErrTxTimeoutHeight, true, false},
+		{"no timeout during initial block CheckTx (same height)", 10, 10, time.Time{}, time.Time{}, nil, true, true},
+		{"timeout (smaller height)", 9, 10, time.Time{}, time.Time{}, sdkerrors.ErrTxTimeoutHeight, false, false},
+		{"no timeout (timeout after timestamp)", 0, 20, currentTime.Add(time.Minute), currentTime, nil, false, false},
+		{"no timeout (current time)", 0, 20, currentTime, currentTime, nil, false, false},
+		{"timeout during CheckTx (current time)", 0, 20, currentTime, currentTime, sdkerrors.ErrTxTimeout, true, false},
+		{"no timeout during initial block CheckTx (current time)", 0, 20, currentTime, currentTime, nil, true, true},
+		{"timeout before timestamp", 0, 20, currentTime, currentTime.Add(time.Minute), sdkerrors.ErrTxTimeout, false, false},
+		{"tx contain both timeouts, timeout (timeout before timestamp)", 15, 10, currentTime, currentTime.Add(time.Minute), sdkerrors.ErrTxTimeout, false, false},
+		{"tx contain both timeout, no timeout", 15, 10, currentTime.Add(time.Minute), currentTime, nil, false, false},
 	}
 
 	for _, tc := range testCases {
@@ -229,7 +235,7 @@ func TestTxHeightTimeoutDecorator(t *testing.T) {
 			tx, err := suite.CreateTestTx(suite.ctx, privs, accNums, accSeqs, suite.ctx.ChainID(), signing.SignMode_SIGN_MODE_DIRECT)
 			require.NoError(t, err)
 
-			ctx := suite.ctx.WithBlockHeight(tc.height).WithBlockTime(tc.timestamp)
+			ctx := suite.ctx.WithBlockHeight(tc.height).WithBlockTime(tc.timestamp).WithIsCheckTx(tc.checkTx).WithIsInitialBlock(tc.initialBlock)
 			_, err = antehandler(ctx, tx, true)
 			require.ErrorIs(t, err, tc.expectedErr)
 		})

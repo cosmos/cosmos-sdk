@@ -201,15 +201,19 @@ func NewTxTimeoutHeightDecorator() TxTimeoutHeightDecorator {
 // AnteHandle implements an AnteHandler decorator for the TxHeightTimeoutDecorator
 // type where the current block height is checked against the tx's height timeout.
 // If a height timeout is provided (non-zero) and is less than the current block
-// height, then an error is returned.
+// height, then an error is returned. During CheckTx, a timeout equal to the
+// current height or block time is also rejected because the tx cannot execute
+// before the next height, except when the first block has not committed yet.
 func (txh TxTimeoutHeightDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
 	timeoutTx, ok := tx.(TxWithTimeoutHeight)
 	if !ok {
 		return ctx, errorsmod.Wrap(sdkerrors.ErrTxDecode, "expected tx to implement TxWithTimeoutHeight")
 	}
 
+	isInitialBlockCheck := ctx.IsCheckTx() && ctx.IsInitialBlock()
 	timeoutHeight := timeoutTx.GetTimeoutHeight()
-	if timeoutHeight > 0 && uint64(ctx.BlockHeight()) > timeoutHeight {
+	blockHeight := uint64(ctx.BlockHeight())
+	if timeoutHeight > 0 && (blockHeight > timeoutHeight || (ctx.IsCheckTx() && !isInitialBlockCheck && blockHeight == timeoutHeight)) {
 		return ctx, errorsmod.Wrapf(
 			sdkerrors.ErrTxTimeoutHeight, "block height: %d, timeout height: %d", ctx.BlockHeight(), timeoutHeight,
 		)
@@ -217,7 +221,8 @@ func (txh TxTimeoutHeightDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 
 	timeoutTimestamp := timeoutTx.GetTimeoutTimeStamp()
 	blockTime := ctx.BlockHeader().Time
-	if !timeoutTimestamp.IsZero() && timeoutTimestamp.Unix() != 0 && timeoutTimestamp.Before(blockTime) {
+	if !timeoutTimestamp.IsZero() && timeoutTimestamp.Unix() != 0 &&
+		(timeoutTimestamp.Before(blockTime) || (ctx.IsCheckTx() && !isInitialBlockCheck && timeoutTimestamp.Equal(blockTime))) {
 		return ctx, errorsmod.Wrapf(
 			sdkerrors.ErrTxTimeout, "block time: %s, timeout timestamp: %s", blockTime, timeoutTimestamp.String(),
 		)

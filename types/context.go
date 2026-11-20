@@ -53,6 +53,7 @@ type Context struct {
 	blockGasMeter        storetypes.GasMeter
 	checkTx              bool
 	recheckTx            bool // if recheckTx == true, then checkTx must also be true
+	initialBlock         bool // whether CheckTx is running before the first block has committed
 	sigverifyTx          bool // when run simulation, because the private key corresponding to the account in the genesis.json randomly generated, we must skip the sigverify.
 	execMode             ExecMode
 	minGasPrice          DecCoins
@@ -82,6 +83,7 @@ func (c Context) GasMeter() storetypes.GasMeter                 { return c.gasMe
 func (c Context) BlockGasMeter() storetypes.GasMeter            { return c.blockGasMeter }
 func (c Context) IsCheckTx() bool                               { return c.checkTx }
 func (c Context) IsReCheckTx() bool                             { return c.recheckTx }
+func (c Context) IsInitialBlock() bool                          { return c.initialBlock }
 func (c Context) IsSigverifyTx() bool                           { return c.sigverifyTx }
 func (c Context) ExecMode() ExecMode                            { return c.execMode }
 func (c Context) MinGasPrices() DecCoins                        { return c.minGasPrice }
@@ -258,6 +260,12 @@ func (c Context) WithIsReCheckTx(isRecheckTx bool) Context {
 	}
 	c.recheckTx = isRecheckTx
 	c.execMode = ExecModeReCheck
+	return c
+}
+
+// WithIsInitialBlock returns a Context identifying CheckTx before the first block commits.
+func (c Context) WithIsInitialBlock(initialBlock bool) Context {
+	c.initialBlock = initialBlock
 	return c
 }
 

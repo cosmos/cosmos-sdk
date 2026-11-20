@@ -40,6 +40,7 @@ import (
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	sdkerrors "github.com/cosmos/cosmos-sdk/types/errors"
 	"github.com/cosmos/cosmos-sdk/types/mempool"
+	authante "github.com/cosmos/cosmos-sdk/x/auth/ante"
 	"github.com/cosmos/cosmos-sdk/x/auth/signing"
 )
 
@@ -617,6 +618,145 @@ func TestABCI_CheckTx(t *testing.T) {
 	checkStateStore = getCheckStateCtx(suite.baseApp).KVStore(capKey1)
 	storedBytes := checkStateStore.Get(counterKey)
 	require.Nil(t, storedBytes)
+}
+
+func TestABCI_CheckTx_TimeoutHeightInitialBlock(t *testing.T) {
+	for _, initialHeight := range []int64{1, 3} {
+		t.Run(fmt.Sprintf("initial height %d", initialHeight), func(t *testing.T) {
+			anteOpt := func(app *baseapp.BaseApp) {
+				app.SetAnteHandler(sdk.ChainAnteDecorators(
+					authante.NewSetUpContextDecorator(),
+					authante.NewTxTimeoutHeightDecorator(),
+				))
+			}
+			suite := NewBaseAppSuite(t, anteOpt)
+			baseapptestutil.RegisterCounterServer(suite.baseApp.MsgServiceRouter(), NoopCounterServerImpl{})
+			blockTime := time.Now().UTC()
+			_, err := suite.baseApp.InitChain(&abci.RequestInitChain{
+				InitialHeight: initialHeight,
+				Time:          blockTime,
+			})
+			require.NoError(t, err)
+
+			_, _, addr := testdata.KeyTestPubAddr()
+			builder := suite.txConfig.NewTxBuilder()
+			require.NoError(t, builder.SetMsgs(&baseapptestutil.MsgCounter{Counter: 0, Signer: addr.String()}))
+			builder.SetGasLimit(1)
+			builder.SetTimeoutHeight(uint64(initialHeight))
+			txBytes, err := suite.txConfig.TxEncoder()(builder.GetTx())
+			require.NoError(t, err)
+
+			res, err := suite.baseApp.CheckTx(&abci.RequestCheckTx{Tx: txBytes})
+			require.NoError(t, err)
+			require.True(t, res.IsOK(), res.Log)
+
+			finalizeRes, err := suite.baseApp.FinalizeBlock(&abci.RequestFinalizeBlock{
+				Height: initialHeight,
+				Time:   blockTime.Add(time.Second),
+				Txs:    [][]byte{txBytes},
+			})
+			require.NoError(t, err)
+			require.True(t, finalizeRes.TxResults[0].IsOK(), finalizeRes.TxResults[0].Log)
+			_, err = suite.baseApp.Commit()
+			require.NoError(t, err)
+
+			recheckRes, err := suite.baseApp.CheckTx(&abci.RequestCheckTx{Tx: txBytes, Type: abci.CheckTxType_Recheck})
+			require.NoError(t, err)
+			require.Equal(t, sdkerrors.ErrTxTimeoutHeight.ABCICode(), recheckRes.Code, recheckRes.Log)
+		})
+	}
+}
+
+func TestABCI_CheckTx_TimestampExpiryGasReaping(t *testing.T) {
+	anteOpt := func(app *baseapp.BaseApp) {
+		app.SetAnteHandler(sdk.ChainAnteDecorators(
+			authante.NewSetUpContextDecorator(),
+			authante.NewTxTimeoutHeightDecorator(),
+		))
+	}
+	suite := NewBaseAppSuite(t, anteOpt)
+	baseapptestutil.RegisterCounterServer(suite.baseApp.MsgServiceRouter(), NoopCounterServerImpl{})
+	genesisTime := time.Now().UTC()
+	committedTime := genesisTime.Add(time.Second)
+	_, err := suite.baseApp.InitChain(&abci.RequestInitChain{
+		InitialHeight: 1,
+		Time:          genesisTime,
+		ConsensusParams: &cmtproto.ConsensusParams{
+			Block: &cmtproto.BlockParams{MaxGas: 100},
+		},
+	})
+	require.NoError(t, err)
+	_, err = suite.baseApp.FinalizeBlock(&abci.RequestFinalizeBlock{Height: 1, Time: committedTime})
+	require.NoError(t, err)
+	_, err = suite.baseApp.Commit()
+	require.NoError(t, err)
+
+	_, _, addr := testdata.KeyTestPubAddr()
+	newTx := func(memo string, gas uint64, timeout time.Time) []byte {
+		builder := suite.txConfig.NewTxBuilder()
+		require.NoError(t, builder.SetMsgs(&baseapptestutil.MsgCounter{Counter: 0, Signer: addr.String()}))
+		builder.SetMemo(memo)
+		builder.SetGasLimit(gas)
+		builder.SetTimeoutTimestamp(timeout)
+		txBytes, err := suite.txConfig.TxEncoder()(builder.GetTx())
+		require.NoError(t, err)
+		return txBytes
+	}
+	barrierTx := newTx("ordered barrier", 100, committedTime)
+	victimTx := newTx("victim", 1, time.Time{})
+
+	type candidate struct {
+		tx        []byte
+		gasWanted int64
+	}
+	reap := func(candidates []candidate) [][]byte {
+		var totalGas int64
+		var txs [][]byte
+		for _, candidate := range candidates {
+			if totalGas+candidate.gasWanted > 100 {
+				break
+			}
+			totalGas += candidate.gasWanted
+			txs = append(txs, candidate.tx)
+		}
+		return txs
+	}
+
+	// Once admitted ahead of the victim, the barrier consumes the entire gas
+	// allowance, so Comet's gas-limited reaping never supplies the victim.
+	require.Equal(t, [][]byte{barrierTx}, reap([]candidate{
+		{tx: barrierTx, gasWanted: 100},
+		{tx: victimTx, gasWanted: 1},
+	}))
+
+	barrierRes, err := suite.baseApp.CheckTx(&abci.RequestCheckTx{Tx: barrierTx})
+	require.NoError(t, err)
+	require.Equal(t, sdkerrors.ErrTxTimeout.ABCICode(), barrierRes.Code, barrierRes.Log)
+	recheckRes, err := suite.baseApp.CheckTx(&abci.RequestCheckTx{Tx: barrierTx, Type: abci.CheckTxType_Recheck})
+	require.NoError(t, err)
+	require.Equal(t, sdkerrors.ErrTxTimeout.ABCICode(), recheckRes.Code, recheckRes.Log)
+	victimRes, err := suite.baseApp.CheckTx(&abci.RequestCheckTx{Tx: victimTx})
+	require.NoError(t, err)
+	require.True(t, victimRes.IsOK(), victimRes.Log)
+
+	var admitted []candidate
+	if barrierRes.IsOK() {
+		admitted = append(admitted, candidate{tx: barrierTx, gasWanted: barrierRes.GasWanted})
+	}
+	if victimRes.IsOK() {
+		admitted = append(admitted, candidate{tx: victimTx, gasWanted: victimRes.GasWanted})
+	}
+	reapedTxs := reap(admitted)
+	require.Equal(t, [][]byte{victimTx}, reapedTxs)
+
+	prepareRes, err := suite.baseApp.PrepareProposal(&abci.RequestPrepareProposal{
+		Height:     2,
+		Time:       committedTime.Add(time.Second),
+		MaxTxBytes: 1000,
+		Txs:        reapedTxs,
+	})
+	require.NoError(t, err)
+	require.Equal(t, [][]byte{victimTx}, prepareRes.Txs)
 }
 
 func TestABCI_FinalizeBlock_DeliverTx(t *testing.T) {

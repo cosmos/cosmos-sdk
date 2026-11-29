@@ -67,6 +67,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (baseapp) [#27013](https://github.com/cosmos/cosmos-sdk/pull/27013) Sanitize the ABCI query path before using it as a telemetry key, so an `abci_query` path with characters such as `<` or `>` no longer creates an invalid Prometheus metric name that breaks `/metrics`.
 * (client) [#27080](https://github.com/cosmos/cosmos-sdk/pull/27080) Print the Ledger sign-mode fallback notice to stderr to avoid preceding the tx JSON on stdout.
 * (testutil/network) [#27054](https://github.com/cosmos/cosmos-sdk/pull/27054) Retry test network startup with fresh ports when a listen address is taken, and release the package lock and stop the started validators when `New` fails.
 * (x/auth) [GHSA-m5cv-cwvp-25hg](https://github.com/cosmos/cosmos-sdk/security/advisories/GHSA-m5cv-cwvp-25hg) Reject transactions during `CheckTx` and `ReCheckTx` whose `timeout_height` or `timeout_timestamp` equals the last committed block height or time, preventing expired transactions from filling subsequent blocks without paying fees.

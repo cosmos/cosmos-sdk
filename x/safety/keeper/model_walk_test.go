@@ -1,5 +1,3 @@
-//go:build sims
-
 package keeper_test
 
 import (

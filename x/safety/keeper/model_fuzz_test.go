@@ -38,8 +38,8 @@ import (
 // UpdateParams, Trip and Reset from random senders run against both the
 // keeper and a small reference model, with the module invariants asserted
 // after every step. The default test run replays only the seed corpus. To
-// fuzz, run go test -run '^$' -fuzz FuzzKeeperModel; the random walk in
-// model_walk_test.go runs with -tags sims.
+// fuzz, run go test -run '^$' -fuzz FuzzKeeperModel. TestKeeperModelRandomWalk
+// in model_walk_test.go runs 500 deterministic random inputs on every test run.
 
 type modelEnv struct {
 	cdc      codec.Codec
@@ -78,7 +78,7 @@ var getModelEnv = sync.OnceValue(func() modelEnv {
 		cdc:      encCfg.Codec,
 		registry: encCfg.InterfaceRegistry,
 		ac:       addresscodec.NewBech32Codec("cosmos"),
-		msgURLs:  encCfg.InterfaceRegistry.ListImplementations(sdk.MsgInterfaceProtoName),
+		msgURLs:  slices.Sorted(slices.Values(encCfg.InterfaceRegistry.ListImplementations(sdk.MsgInterfaceProtoName))),
 		gov:      gov,
 		addrs: []string{
 			gov,
@@ -331,6 +331,7 @@ type modelSUT struct {
 	ctx sdk.Context
 	k   keeper.Keeper
 	srv types.MsgServer
+	q   types.QueryServer
 }
 
 func newModelSUT(t *testing.T, env modelEnv) modelSUT {
@@ -339,7 +340,7 @@ func newModelSUT(t *testing.T, env modelEnv) modelSUT {
 	testCtx := testutil.DefaultContextWithDB(t, key, storetypes.NewTransientStoreKey("transient_test"))
 	ctx := testCtx.Ctx.WithBlockHeader(cmtproto.Header{Height: 1})
 	k := keeper.NewKeeper(env.cdc, runtime.NewKVStoreService(key), env.ac, env.registry, env.gov)
-	return modelSUT{t: t, ctx: ctx, k: k, srv: keeper.NewMsgServerImpl(k)}
+	return modelSUT{t: t, ctx: ctx, k: k, srv: keeper.NewMsgServerImpl(k), q: keeper.NewQueryServer(k)}
 }
 
 func (s modelSUT) withOverride(override string) sdk.Context {
@@ -380,13 +381,41 @@ func (r *byteReader) patterns(m *model) []string {
 	ps := make([]string, 0, n)
 	current := slices.Sorted(maps.Keys(m.disabled))
 	for range n {
-		if b := r.next(); b&1 == 1 && len(current) > 0 {
-			ps = append(ps, current[int(b>>1)%len(current)])
-		} else {
-			ps = append(ps, modelPatterns[int(b>>1)%len(modelPatterns)])
+		b := r.next()
+		switch idx := int(b >> 1); {
+		case b&1 == 1 && len(current) > 0:
+			ps = append(ps, current[idx%len(current)])
+		case idx < 64:
+			ps = append(ps, modelPatterns[idx%len(modelPatterns)])
+		default:
+			ps = append(ps, r.derivedPattern(m.env))
 		}
 	}
 	return ps
+}
+
+// derivedPattern builds a pattern from a registered msg type URL: the URL, the
+// URL followed by ".*", the URL cut at a package segment with or without ".*",
+// or the URL with its case changed. These reach forms the fixed modelPatterns
+// list does not hold.
+func (r *byteReader) derivedPattern(env modelEnv) string {
+	url := env.msgURLs[r.pick(len(env.msgURLs))]
+	segs := strings.Split(url[1:], ".")
+	cut := "/" + strings.Join(segs[:1+r.pick(max(1, len(segs)-1))], ".")
+	switch r.pick(6) {
+	case 0:
+		return url
+	case 1:
+		return url + ".*"
+	case 2:
+		return cut + ".*"
+	case 3:
+		return cut
+	case 4:
+		return strings.ToLower(url)
+	default:
+		return strings.ToUpper(url[:2]) + url[2:]
+	}
 }
 
 func (r *byteReader) params(env modelEnv) types.Params {
@@ -486,6 +515,7 @@ func runKeeperModel(t *testing.T, env modelEnv, data []byte) map[string]int {
 			eventType = "cosmos.safety.v1.EventParamsUpdated"
 		case 2, 3, 4:
 			patterns = r.patterns(m)
+			checkMatchingMsgs(t, sut, m, patterns, "step")
 			desc = "Trip"
 			wantOK = m.trip(sender, patterns)
 			_, err = sut.srv.Trip(ctx, types.NewMsgTrip(sender, patterns...))
@@ -564,6 +594,18 @@ func checkModelInvariants(t *testing.T, sut modelSUT, m *model, label string) {
 		require.Equal(t, m.allowed(url), ok, "%s: IsAllowed(%s) disabled=%v", label, url, sut.disabled(ctx))
 	}
 
+	// MatchingMsgs lists, for each disabled pattern, the registered msgs the
+	// model says it blocks, and IsAllowed refuses every one of them.
+	disabled := slices.Sorted(maps.Keys(m.disabled))
+	checkMatchingMsgs(t, sut, m, disabled, label)
+	for _, p := range disabled {
+		res, err := sut.q.MatchingMsgs(ctx, &types.QueryMatchingMsgsRequest{Pattern: p})
+		require.NoError(t, err, "%s: MatchingMsgs(%s)", label, p)
+		for _, url := range res.MsgTypeUrls {
+			require.False(t, keeperAllowed(t, sut.k, ctx, url), "%s: MatchingMsgs(%s) lists %s, which IsAllowed allows", label, p, url)
+		}
+	}
+
 	// The authority can never be locked out of reset: from any state, the
 	// effective authority resets each disabled pattern, and all of them at
 	// once, in a throwaway branch.
@@ -599,6 +641,28 @@ func checkModelInvariants(t *testing.T, sut modelSUT, m *model, label string) {
 		a := keeperAllowed(t, sut.k, ctx, url)
 		b := keeperAllowed(t, fresh.k, freshCtx, url)
 		require.Equal(t, a, b, "%s: IsAllowed(%s) differs after import", label, url)
+	}
+}
+
+// checkMatchingMsgs requires MatchingMsgs to refuse each pattern the model
+// finds malformed and to list, for each other one, the unprotected registered
+// msgs the model says it blocks.
+func checkMatchingMsgs(t *testing.T, sut modelSUT, m *model, patterns []string, label string) {
+	t.Helper()
+	for _, p := range patterns {
+		res, err := sut.q.MatchingMsgs(sut.ctx, &types.QueryMatchingMsgsRequest{Pattern: p})
+		if !modelPatternRE.MatchString(p) {
+			require.Error(t, err, "%s: MatchingMsgs(%q) accepted a malformed pattern", label, p)
+			continue
+		}
+		require.NoError(t, err, "%s: MatchingMsgs(%q)", label, p)
+		var want []string
+		for _, url := range m.env.msgURLs {
+			if !modelProtected(url) && modelBlocks(p, url) {
+				want = append(want, url)
+			}
+		}
+		require.Equal(t, want, nilIfEmpty(res.MsgTypeUrls), "%s: MatchingMsgs(%q)", label, p)
 	}
 }
 

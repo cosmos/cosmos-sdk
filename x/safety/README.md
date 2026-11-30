@@ -623,7 +623,11 @@ Known paths:
 * the ibc-go transfer keeper's `Transfer` and `SendTransfer`, which
   packet-forward-middleware calls until it forwards with `msgservice.Dispatch`,
 * the ibc-go channel keeper's `SendPacket`,
-* wasmd `BankMsg::Burn` and `IbcMsg::SendPacket`.
+* wasmd `BankMsg::Burn` and `IbcMsg::SendPacket`,
+* group `MsgCreateGroupWithPolicy`, which runs the `MsgCreateGroup`,
+  `MsgCreateGroupPolicy`, `MsgUpdateGroupAdmin` and `MsgUpdateGroupPolicyAdmin`
+  handlers without the router. To stop group or policy creation, trip
+  `MsgCreateGroupWithPolicy` as well, or trip `/cosmos.group.*`.
 
 A `*` trip stops each of these at the tx msg that starts it.
 

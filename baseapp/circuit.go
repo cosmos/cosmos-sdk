@@ -38,27 +38,36 @@ type msgsWithGetMsgs interface {
 // that reads state on the caller's meter, such as contrib/x/circuit, leaves
 // the gas of the tx, simulated or delivered, as it would be without the check.
 //
+// It asks cb about each type URL once per call, so a tx of many nested msgs
+// of one type costs one breaker lookup, not one per msg.
+//
 // It descends as deep as the tx decoder unpacks Any values,
 // codectypes.MaxUnpackAnyRecursionDepth, and adds no nesting rule of its own.
 // Msgs built in process that nest deeper fail with sdkerrors.ErrInvalidRequest
 // rather than pass unchecked.
 func CheckMsgsAllowed(ctx context.Context, cb CircuitBreaker, msgs []sdk.Msg) error {
 	sdkCtx := sdk.UnwrapSDKContext(ctx).WithGasMeter(storetypes.NewInfiniteGasMeter())
-	return checkMsgsAllowed(sdkCtx, cb, msgs, 0)
+	return checkMsgsAllowed(sdkCtx, cb, msgs, 0, map[string]struct{}{})
 }
 
-func checkMsgsAllowed(ctx context.Context, cb CircuitBreaker, msgs []sdk.Msg, depth int) error {
+// checkMsgsAllowed records each type URL cb allowed in allowed and skips the
+// lookup for it after that. The walk writes no state, so the answer for a type
+// URL cannot change within one call.
+func checkMsgsAllowed(ctx context.Context, cb CircuitBreaker, msgs []sdk.Msg, depth int, allowed map[string]struct{}) error {
 	if depth > codectypes.MaxUnpackAnyRecursionDepth {
 		return sdkerrors.ErrInvalidRequest.Wrapf("nested msg depth exceeds limit %d", codectypes.MaxUnpackAnyRecursionDepth)
 	}
 	for _, msg := range msgs {
 		typeURL := sdk.MsgTypeURL(msg)
-		allowed, err := cb.IsAllowed(ctx, typeURL)
-		if err != nil {
-			return err
-		}
-		if !allowed {
-			return sdkerrors.ErrCircuitBreakerTripped.Wrap(typeURL)
+		if _, ok := allowed[typeURL]; !ok {
+			ok, err := cb.IsAllowed(ctx, typeURL)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return sdkerrors.ErrCircuitBreakerTripped.Wrap(typeURL)
+			}
+			allowed[typeURL] = struct{}{}
 		}
 
 		inner, err := innerMsgs(msg)
@@ -68,7 +77,7 @@ func checkMsgsAllowed(ctx context.Context, cb CircuitBreaker, msgs []sdk.Msg, de
 		if len(inner) == 0 {
 			continue
 		}
-		if err := checkMsgsAllowed(ctx, cb, inner, depth+1); err != nil {
+		if err := checkMsgsAllowed(ctx, cb, inner, depth+1, allowed); err != nil {
 			return err
 		}
 	}

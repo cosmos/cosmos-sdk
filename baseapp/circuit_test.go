@@ -91,6 +91,46 @@ func TestCheckMsgsAllowedNested(t *testing.T) {
 	require.ErrorIs(t, checkAllowed(breaker, cbProposal(t, cbProposal(t, cbExec(cbDeleg)))), sdkerrors.ErrCircuitBreakerTripped)
 }
 
+// countBreaker allows every type URL except blocked and counts the lookups
+// for each one.
+type countBreaker struct {
+	blocked string
+	calls   map[string]int
+}
+
+func (b *countBreaker) IsAllowed(_ context.Context, typeURL string) (bool, error) {
+	b.calls[typeURL]++
+	return typeURL != b.blocked, nil
+}
+
+// TestCheckMsgsAllowedLooksUpEachTypeOnce covers a tx of many nested msgs of
+// one type: the breaker is asked about each type URL once, and a blocked type
+// that appears after many allowed msgs is still refused.
+func TestCheckMsgsAllowedLooksUpEachTypeOnce(t *testing.T) {
+	inner := make([]sdk.Msg, 99)
+	for i := range inner {
+		inner[i] = cbDeleg
+	}
+	outer := make([]sdk.Msg, 50)
+	for i := range outer {
+		outer[i] = cbExec(inner...)
+	}
+
+	b := &countBreaker{calls: map[string]int{}}
+	require.NoError(t, checkAllowed(b, outer...))
+	require.Equal(t, map[string]int{sdk.MsgTypeURL(&authz.MsgExec{}): 1, sdk.MsgTypeURL(cbDeleg): 1}, b.calls)
+
+	b = &countBreaker{blocked: sdk.MsgTypeURL(cbSend), calls: map[string]int{}}
+	require.ErrorIs(t, checkAllowed(b, append(outer, cbExec(cbSend))...), sdkerrors.ErrCircuitBreakerTripped)
+	require.Equal(t, 1, b.calls[sdk.MsgTypeURL(cbSend)])
+
+	// each call starts with no remembered answers
+	b = &countBreaker{calls: map[string]int{}}
+	require.NoError(t, checkAllowed(b, cbDeleg))
+	require.NoError(t, checkAllowed(b, cbDeleg))
+	require.Equal(t, 2, b.calls[sdk.MsgTypeURL(cbDeleg)])
+}
+
 // A wrapper exposing GetMsgs, such as gov v1 MsgSubmitProposal, is opened even
 // when the breaker allows the wrapper itself.
 func TestCheckMsgsAllowedOpensGetMsgsWrappers(t *testing.T) {

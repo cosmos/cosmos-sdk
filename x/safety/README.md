@@ -485,10 +485,10 @@ including x/safety's `InitGenesis` from `RunMigrations` and each refused trip.
 | --- | --- | --- | --- |
 | one msg type | its exact URL | everything else | keeper callers of the same logic below |
 | one module | its prefix, such as `/cosmos.bank.*` | other modules, the module's wrappers | contracts and precompiles that call the module's keeper |
-| ICS20 | `/ibc.applications.transfer.v1.MsgTransfer` and `/ibc.core.channel.v1.MsgRecvPacket`, exact | acks, timeouts, client updates, so in-flight packets settle | packet-forward-middleware retries a timed-out forward through the transfer keeper |
+| ICS20 | `/ibc.applications.transfer.v1.MsgTransfer` and `/ibc.core.channel.v1.MsgRecvPacket`, exact; on a chain that wires IBC v2, also `/ibc.core.channel.v2.MsgRecvPacket` and `/ibc.core.channel.v2.MsgSendPacket` | acks, timeouts, client updates, so in-flight packets settle | packet-forward-middleware retries a timed-out forward through the transfer keeper; a v2 trip stops every v2 app, 27-gmp included |
 | IBC core or light client | `/ibc.*` or `/ibc.core.client.v1.*` | non-IBC msgs | client trusting periods: reset before the first client expires |
 | EVM tx, precompile, precompile keeper call or native transfer | `/cosmos.evm.vm.v1.MsgEthereumTx`, exact | Cosmos txs | with the cosmos/evm mempool, an EVM tx sent after the trip enters the mempool and pays its fee when it fails in `FinalizeBlock` |
-| wasm `BankMsg::Burn` or `IbcMsg::SendPacket` | `/cosmwasm.wasm.v1.MsgExecuteContract`, exact, or `/cosmwasm.wasm.*` | non-wasm msgs | none |
+| wasm `BankMsg::Burn` or `IbcMsg::SendPacket` | `/cosmwasm.wasm.*`, since instantiate and migrate run contract code too | non-wasm msgs | IBC packet receive, ack and timeout, and sudo callers such as ibc-hooks and IBC callbacks, still run contracts; for a contract with an IBC port, also trip the channel delivery msgs, v1 and v2 |
 | wasm contract sending a routed SDK msg | that SDK msg | the contract's other msgs | `ReplyOn::Error` contracts continue after the failure |
 | compromised authz grantee | `/cosmos.authz.v1beta1.MsgExec`, exact | direct txs | see [Wrapper set](#wrapper-set) |
 | unknown | `*` | protected set and wrappers | grantees under `*`; IBC client trusting periods |
@@ -517,7 +517,10 @@ a gov reset.
 
 1. Submit `MsgUpdateParams` that clears or replaces the operator, alone, as
    an expedited proposal.
-2. After it executes, reset the old operator's trips.
+2. Ask validators and large holders to vote with a directly signed `MsgVote`.
+   The operator can block votes cast through authz `MsgExec`, a group policy or
+   an interchain account with an exact trip of that path.
+3. After it executes, reset the old operator's trips.
 
 A scope of `*` lets one key stop every unprotected msg, IBC client updates
 included, until that vote ends. Grant the narrowest scope the operator needs.

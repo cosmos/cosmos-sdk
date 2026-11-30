@@ -525,6 +525,13 @@ a gov reset.
 A scope of `*` lets one key stop every unprotected msg, IBC client updates
 included, until that vote ends. Grant the narrowest scope the operator needs.
 
+The operator can also fail any gov proposal whose msgs its scope covers: it
+trips one of them in the block where voting ends and resets it afterward. Gov
+runs a passed proposal once, so the proposal stays failed and has to be
+submitted again, while the disabled list shows nothing. Alert on trip events
+and on proposals that fail with the safety error, not only on the current
+disabled list.
+
 ### Before an incident
 
 * Appoint the operator and grant its scope right after the upgrade that adds

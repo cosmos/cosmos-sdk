@@ -161,18 +161,19 @@ no fee, keeps its sequence and never enters the mempool. The check:
   including inside protected and wrapper msgs. It descends as deep as the tx
   decoder unpacks `Any` values, `codectypes.MaxUnpackAnyRecursionDepth`, so it
   adds no nesting limit of its own.
-* runs in `CheckTx`, `ReCheckTx`, simulation, `PrepareProposal` and
-  `ProcessProposal`, and is skipped in `FinalizeBlock`. A tx refused before
-  the ante handler in `FinalizeBlock` would keep its sequence, so its signed
-  bytes would run after the reset; there the router refuses the msg after the
-  fee is paid and the sequence used.
-* reaches `PrepareProposal` and `ProcessProposal` only with an app-side
-  mempool. The SDK default `PrepareProposal` then leaves tripped txs out, and
-  the default `ProcessProposal` rejects a block that contains one. With the
-  default `NoOpMempool` neither handler runs the txs. An app that replaces
-  only the `PrepareProposal` verifier, as cosmos/evm does with
-  `NoCheckProposalTxVerifier`, proposes blocks that the default
-  `ProcessProposal` rejects for as long as a tripped tx remains in its mempool.
+* runs in `CheckTx`, `ReCheckTx`, simulation and `PrepareProposal`, and is
+  skipped in `ProcessProposal` and `FinalizeBlock`. A tx refused before the
+  ante handler in `FinalizeBlock` would keep its sequence, so its signed bytes
+  would run after the reset; there the router refuses the msg after the fee
+  is paid and the sequence used. Validators accept a block that contains a
+  tripped tx, so a proposer that skips the check cannot stop blocks from
+  committing.
+* reaches `PrepareProposal` only with an app-side mempool, where the SDK
+  default `PrepareProposal` leaves tripped txs out. With the default
+  `NoOpMempool` the handler does not run the txs. An app that replaces the
+  `PrepareProposal` verifier, as cosmos/evm does with
+  `NoCheckProposalTxVerifier`, proposes tripped txs, and they fail at the
+  router in `FinalizeBlock`.
 * covers every ante chain that BaseApp runs through `runTx`, such as a
   separate chain for Ethereum txs. An app with its own `CheckTx` or
   `InsertTx` handler, or a mempool that calls the ante handler directly, such
@@ -188,7 +189,7 @@ What happens to a tx that contains a tripped msg:
 | --- | --- | --- | --- |
 | `CheckTx` | refused, never enters the mempool | not paid | kept |
 | mempool at trip time | evicted by `ReCheckTx` (on by default in CometBFT), or left out by an app-side mempool's `PrepareProposal` | not paid | kept |
-| cosmos/evm app-side mempool (JSON-RPC, `InsertTx` or its `CheckTx` handler) | admitted and kept in the mempool; the proposer includes it and `ProcessProposal` rejects the block | not paid | kept; later txs from the sender wait behind it |
+| cosmos/evm app-side mempool (JSON-RPC, `InsertTx` or its `CheckTx` handler) | admitted, proposed, and fails at the router in `FinalizeBlock` | paid | used |
 | `FinalizeBlock`, such as a tx later in the trip's block or on a node with recheck off | fails at the router | paid | used |
 
 A tx that keeps its sequence executes if anyone broadcasts its signed bytes
@@ -486,11 +487,11 @@ including x/safety's `InitGenesis` from `RunMigrations` and each refused trip.
 | one module | its prefix, such as `/cosmos.bank.*` | other modules, the module's wrappers | contracts and precompiles that call the module's keeper |
 | ICS20 | `/ibc.applications.transfer.v1.MsgTransfer` and `/ibc.core.channel.v1.MsgRecvPacket`, exact | acks, timeouts, client updates, so in-flight packets settle | packet-forward-middleware retries a timed-out forward through the transfer keeper |
 | IBC core or light client | `/ibc.*` or `/ibc.core.client.v1.*` | non-IBC msgs | client trusting periods: reset before the first client expires |
-| EVM tx, precompile, precompile keeper call or native transfer | `/cosmos.evm.vm.v1.MsgEthereumTx`, exact | Cosmos txs, including gov `MsgVote`, until a tripped EVM tx enters the mempool | with the cosmos/evm mempool, an EVM tx sent after the trip enters the mempool, and `ProcessProposal` rejects each block that includes it |
+| EVM tx, precompile, precompile keeper call or native transfer | `/cosmos.evm.vm.v1.MsgEthereumTx`, exact | Cosmos txs | with the cosmos/evm mempool, an EVM tx sent after the trip enters the mempool and pays its fee when it fails in `FinalizeBlock` |
 | wasm `BankMsg::Burn` or `IbcMsg::SendPacket` | `/cosmwasm.wasm.v1.MsgExecuteContract`, exact, or `/cosmwasm.wasm.*` | non-wasm msgs | none |
 | wasm contract sending a routed SDK msg | that SDK msg | the contract's other msgs | `ReplyOn::Error` contracts continue after the failure |
 | compromised authz grantee | `/cosmos.authz.v1beta1.MsgExec`, exact | direct txs | see [Wrapper set](#wrapper-set) |
-| unknown | `*` | protected set and wrappers | grantees under `*`; IBC client trusting periods; EVM validators vote with a Cosmos `MsgVote`, which commits only while no tripped EVM tx remains in the cosmos/evm mempool |
+| unknown | `*` | protected set and wrappers | grantees under `*`; IBC client trusting periods |
 
 Any trip that covers `MsgUpdateClient` (`/ibc.core.client.v1.*`, `/ibc.*` or
 `*`) has a deadline: the shortest trusting period of the chain's clients. A
@@ -600,8 +601,8 @@ IBC relayer msgs, `/cosmos.evm.vm.v1.MsgEthereumTx` and
 msg, so the router refuses them in `FinalizeBlock` when a trip covers their
 type URLs. BaseApp checks only txs that reach `runTx` before the ante handler.
 The cosmos/evm mempool admits Ethereum txs through its own insert path and
-ante handler call, and the default `ProcessProposal` then rejects each block
-that includes a tripped one. Code that calls a keeper without a
+ante handler call, so a tripped Ethereum tx enters a block and fails at the
+router in `FinalizeBlock` after it pays its fee. Code that calls a keeper without a
 routed msg skips a selective trip; [Direct keeper calls](#direct-keeper-calls)
 lists the known paths. `/ibc.core.channel.v1.*` covers neither
 `/ibc.applications.transfer.v1.MsgTransfer` nor the IBC v2 channel msgs, so

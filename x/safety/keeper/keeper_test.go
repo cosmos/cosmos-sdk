@@ -1085,6 +1085,64 @@ func (s *KeeperTestSuite) TestQueryIsAllowedBlockedBy() {
 	s.Require().Empty(res.BlockedBy)
 }
 
+func (s *KeeperTestSuite) matching(pattern string) (*types.QueryMatchingMsgsResponse, error) {
+	return s.queryClient.MatchingMsgs(s.ctx, &types.QueryMatchingMsgsRequest{Pattern: pattern})
+}
+
+// MatchingMsgs lists what a trip of a pattern would block: the registered
+// msgs IsAllowed would refuse, with protected msgs left out and wrappers only
+// for an exact pattern.
+func (s *KeeperTestSuite) TestQueryMatchingMsgs() {
+	all := s.registry.ListImplementations(sdk.MsgInterfaceProtoName)
+	for _, pattern := range []string{types.Wildcard, "/cosmos.*", "/cosmos.bank.*", "/cosmos.authz.v1beta1.*", uSend, uExec, uVote, "/cosmos.gov.*", "/other.*"} {
+		s.Run(pattern, func() {
+			res, err := s.matching(pattern)
+			s.Require().NoError(err)
+
+			// the list is exactly what IsAllowed refuses once the pattern
+			// is tripped
+			s.state(s.operator, []string{types.Wildcard}, pattern)
+			var want []string
+			for _, u := range all {
+				if !s.allowed(u) {
+					want = append(want, u)
+				}
+			}
+			slices.Sort(want)
+			s.Require().Equal(want, res.MsgTypeUrls)
+		})
+	}
+
+	res, err := s.matching("/cosmos.bank.*")
+	s.Require().NoError(err)
+	s.Require().Contains(res.MsgTypeUrls, uSend)
+	s.Require().Contains(res.MsgTypeUrls, uMultiSend)
+	s.Require().NotContains(res.MsgTypeUrls, uDelegate)
+
+	res, err = s.matching(types.Wildcard)
+	s.Require().NoError(err)
+	s.Require().Contains(res.MsgTypeUrls, uSend)
+	s.Require().True(slices.IsSorted(res.MsgTypeUrls))
+	for _, u := range []string{uExec, uVote, uSubmitProp, uSafetyReset, uUpgrade, uConsensus} {
+		s.Require().NotContains(res.MsgTypeUrls, u)
+	}
+
+	res, err = s.matching(uExec)
+	s.Require().NoError(err)
+	s.Require().Equal([]string{uExec}, res.MsgTypeUrls)
+
+	res, err = s.matching(uVote)
+	s.Require().NoError(err)
+	s.Require().Empty(res.MsgTypeUrls)
+
+	for _, bad := range []string{"", "cosmos.bank", "/cosmos.bank.**", "/cosmos.*.MsgSend"} {
+		_, err := s.matching(bad)
+		s.Require().Equal(codes.InvalidArgument, status.Code(err), bad)
+	}
+	_, err = s.queryServer.MatchingMsgs(s.ctx, nil)
+	s.Require().Equal(codes.InvalidArgument, status.Code(err))
+}
+
 // A refusal logs one debug line naming the type URL and the blocking entry,
 // and charges no gas or emits no event. An allowed msg logs nothing.
 func (s *KeeperTestSuite) TestRefusalLogged() {

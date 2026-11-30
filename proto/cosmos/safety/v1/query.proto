@@ -32,10 +32,10 @@ service Query {
 
   // MatchingMsgs lists the registered msg type URLs that a trip of a pattern
   // would block. It leaves out protected msgs and, for "*" or a prefix
-  // pattern, wrappers.
+  // pattern, wrappers. It is an operator preview with no use inside a tx, so
+  // it is not module_query_safe.
   rpc MatchingMsgs(QueryMatchingMsgsRequest) returns (QueryMatchingMsgsResponse) {
-    option (cosmos.query.v1.module_query_safe) = true;
-    option (google.api.http).get               = "/cosmos/safety/v1/matching_msgs";
+    option (google.api.http).get = "/cosmos/safety/v1/matching_msgs";
   }
 }
 

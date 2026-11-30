@@ -116,7 +116,7 @@ In the later msg server PR, the SDK adds `RegisterMsgServer` to each keeper pack
 
 * Module authors write no breaker code.
 * The `MsgTrip` handler rejects typos, empty lists and protected msgs.
-* The operator cannot block the reset or governance with any sequence of trips.
+* The operator cannot block a directly signed `MsgReset`, gov vote or upgrade with any sequence of trips. It can block votes cast through authz, group or interchain account wrappers.
 * Gov controls the operator and scope through ordinary proposals and can hand off the authority.
 * Once maintainers remove the deprecated APIs, code that calls another module's msg server directly no longer compiles, short of capturing it through a fake registrar.
 

@@ -93,6 +93,9 @@ func (m Info) ValidateFull(daemonName string) error {
 	return nil
 }
 
+// osArchRx matches a whole "binaries" key in the "os/arch" format, e.g. "linux/amd64".
+var osArchRx = regexp.MustCompile(`^[a-zA-Z0-9]+/[a-zA-Z0-9]+$`)
+
 // ValidateBasic does stateless validation of this BinaryDownloadURLMap.
 // It validates that:
 //   - This has at least one entry.
@@ -105,7 +108,6 @@ func (m BinaryDownloadURLMap) ValidateBasic(enforceChecksum bool) error {
 		return errors.New("no \"binaries\" entries found")
 	}
 
-	osArchRx := regexp.MustCompile(`[a-zA-Z0-9]+/[a-zA-Z0-9]+`)
 	for key, val := range m {
 		if key != "any" && !osArchRx.MatchString(key) {
 			return fmt.Errorf("invalid os/arch format in key \"%s\"", key)

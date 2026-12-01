@@ -132,14 +132,16 @@ func (k Keeper) isRegisteredMsg(typeURL string) bool {
 	return slices.Contains(k.registry.ListImplementations(sdk.MsgInterfaceProtoName), typeURL)
 }
 
-// blocksAnyMsg reports whether pattern blocks at least one unprotected msg
-// type URL registered in the interface registry. A wrapper counts only for
-// its exact URL.
-func (k Keeper) blocksAnyMsg(pattern string) bool {
+// matchingMsgs returns the unprotected msg type URLs registered in the
+// interface registry that pattern would block, sorted. A wrapper counts only
+// for its exact URL.
+func (k Keeper) matchingMsgs(pattern string) []string {
+	var urls []string
 	for _, typeURL := range k.registry.ListImplementations(sdk.MsgInterfaceProtoName) {
 		if !types.IsProtected(typeURL) && types.Blocks(pattern, typeURL) {
-			return true
+			urls = append(urls, typeURL)
 		}
 	}
-	return false
+	slices.Sort(urls)
+	return urls
 }

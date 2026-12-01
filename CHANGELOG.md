@@ -40,6 +40,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Breaking Changes
 
+* (x/gov) [#26939](https://github.com/cosmos/cosmos-sdk/issues/26939) Add `AfterProposalCancelled` to the `GovHooks` interface. `Keeper.CancelProposal` calls it after the proposal is deleted, and a hook error fails the cancellation. Modules implementing `GovHooks` must add the method.
 * (x/auth) [#26672](https://github.com/cosmos/cosmos-sdk/pull/26672) An unordered transaction whose `timeout_timestamp` equals the block time is now rejected
 
 ### State Machine Breaking

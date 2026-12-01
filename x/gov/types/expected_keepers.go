@@ -72,6 +72,7 @@ type GovHooks interface {
 	AfterProposalVote(ctx context.Context, proposalID uint64, voterAddr sdk.AccAddress) error          // Must be called after a vote on a proposal is cast
 	AfterProposalFailedMinDeposit(ctx context.Context, proposalID uint64) error                        // Must be called when proposal fails to reach min deposit
 	AfterProposalVotingPeriodEnded(ctx context.Context, proposalID uint64) error                       // Must be called when proposal's finishes it's voting period
+	AfterProposalCancelled(ctx context.Context, proposalID uint64) error                               // Must be called after a proposal is cancelled by its proposer
 }
 
 type GovHooksWrapper struct{ GovHooks }

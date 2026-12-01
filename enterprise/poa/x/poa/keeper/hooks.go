@@ -64,3 +64,8 @@ func (h GovHooks) AfterProposalFailedMinDeposit(_ context.Context, _ uint64) err
 func (h GovHooks) AfterProposalVotingPeriodEnded(_ context.Context, _ uint64) error {
 	return nil
 }
+
+// AfterProposalCancelled is called after a proposal is cancelled by its proposer.
+func (h GovHooks) AfterProposalCancelled(_ context.Context, _ uint64) error {
+	return nil
+}

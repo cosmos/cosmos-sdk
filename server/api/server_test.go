@@ -3,6 +3,7 @@ package api_test
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -10,18 +11,25 @@ import (
 	"io"
 	"net/http"
 	"net/textproto"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/golang/protobuf/proto" //nolint:staticcheck // needed for testing
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"google.golang.org/grpc/codes"
 
+	"cosmossdk.io/log/v2"
+
+	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/grpc/cmtservice"
 	"github.com/cosmos/cosmos-sdk/codec"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
+	"github.com/cosmos/cosmos-sdk/server/api"
+	"github.com/cosmos/cosmos-sdk/server/config"
 	"github.com/cosmos/cosmos-sdk/testutil/network"
 	_ "github.com/cosmos/cosmos-sdk/x/auth"
 	_ "github.com/cosmos/cosmos-sdk/x/auth/tx/config"
@@ -324,4 +332,65 @@ func (t trailer) Get(key string) string {
 
 func TestGRPCWebTestSuite(t *testing.T) {
 	suite.Run(t, new(GRPCWebTestSuite))
+}
+
+// TestStartNoGoroutineLeak verifies that the goroutine running the API
+// server's Serve exits once Start returns due to context cancellation,
+// instead of blocking forever on its error channel send.
+func TestStartNoGoroutineLeak(t *testing.T) {
+	const serveFn = "github.com/cosmos/cosmos-sdk/server/api.(*Server).Start.func"
+
+	baseline := countGoroutines(serveFn)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfg := config.DefaultConfig()
+	cfg.API.Address = "tcp://127.0.0.1:0"
+	cfg.GRPC.Enable = false
+
+	srv := api.New(client.Context{}, log.NewNopLogger(), nil)
+
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- srv.Start(ctx, *cfg)
+	}()
+
+	require.Eventually(t, func() bool {
+		return countGoroutines(serveFn) > baseline
+	}, 5*time.Second, 10*time.Millisecond, "API Serve goroutine never started")
+
+	cancel()
+
+	select {
+	case err := <-startErr:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("Start did not return after context cancellation")
+	}
+
+	require.Eventually(t, func() bool {
+		return countGoroutines(serveFn) <= baseline
+	}, 5*time.Second, 10*time.Millisecond, "API Serve goroutine leaked after shutdown")
+}
+
+// countGoroutines returns the number of live goroutines whose stack contains fn.
+func countGoroutines(fn string) int {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+
+	count := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, fn) {
+			count++
+		}
+	}
+	return count
 }

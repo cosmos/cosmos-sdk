@@ -3,6 +3,8 @@ package grpc_test
 import (
 	"context"
 	"fmt"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,10 +14,14 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 
+	"cosmossdk.io/log/v2"
+
 	"github.com/cosmos/cosmos-sdk/client"
 	reflectionv1 "github.com/cosmos/cosmos-sdk/client/grpc/reflection"
 	clienttx "github.com/cosmos/cosmos-sdk/client/tx"
 	"github.com/cosmos/cosmos-sdk/codec"
+	"github.com/cosmos/cosmos-sdk/server/config"
+	servergrpc "github.com/cosmos/cosmos-sdk/server/grpc"
 	reflectionv2 "github.com/cosmos/cosmos-sdk/server/grpc/reflection/v2alpha1"
 	"github.com/cosmos/cosmos-sdk/testutil/network"
 	"github.com/cosmos/cosmos-sdk/testutil/testdata"
@@ -271,4 +277,62 @@ func (s *IntegrationTestSuite) mkTxBuilder() client.TxBuilder {
 
 func TestIntegrationTestSuite(t *testing.T) {
 	suite.Run(t, new(IntegrationTestSuite))
+}
+
+// TestStartGRPCServerNoGoroutineLeak verifies that the goroutine running
+// grpc.Server.Serve exits once StartGRPCServer returns due to context
+// cancellation, instead of blocking forever on its error channel send.
+func TestStartGRPCServerNoGoroutineLeak(t *testing.T) {
+	const serveFn = "github.com/cosmos/cosmos-sdk/server/grpc.StartGRPCServer.func"
+
+	baseline := countGoroutines(serveFn)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	cfg := config.DefaultConfig().GRPC
+	cfg.Address = "127.0.0.1:0"
+
+	startErr := make(chan error, 1)
+	go func() {
+		startErr <- servergrpc.StartGRPCServer(ctx, log.NewNopLogger(), cfg, grpc.NewServer())
+	}()
+
+	require.Eventually(t, func() bool {
+		return countGoroutines(serveFn) > baseline
+	}, 5*time.Second, 10*time.Millisecond, "gRPC Serve goroutine never started")
+
+	cancel()
+
+	select {
+	case err := <-startErr:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("StartGRPCServer did not return after context cancellation")
+	}
+
+	require.Eventually(t, func() bool {
+		return countGoroutines(serveFn) <= baseline
+	}, 5*time.Second, 10*time.Millisecond, "gRPC Serve goroutine leaked after shutdown")
+}
+
+// countGoroutines returns the number of live goroutines whose stack contains fn.
+func countGoroutines(fn string) int {
+	buf := make([]byte, 1<<16)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+
+	count := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, fn) {
+			count++
+		}
+	}
+	return count
 }

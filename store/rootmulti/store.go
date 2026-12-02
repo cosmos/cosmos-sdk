@@ -301,7 +301,13 @@ func (rs *Store) loadVersion(ver int64, upgrades *types.StoreUpgrades) error {
 	}
 
 	rs.lastCommitInfo.Store(cInfo)
+	// The unwrapped stores go in first: while the cache is rebuilt, a lookup that
+	// misses it falls back to rs.stores and must not find the cache of a replaced store.
+	// A lookup that hits it before Reset gets the replaced store, which stays open.
 	rs.stores = newStores
+	if rs.interBlockCache != nil {
+		rs.stores = rs.wrapWithInterBlockCache(newStores)
+	}
 
 	// load any snapshot heights we missed from disk to be pruned on the next run
 	if err := rs.pruningManager.LoadSnapshotHeights(rs.db); err != nil {
@@ -309,6 +315,24 @@ func (rs *Store) loadVersion(ver int64, upgrades *types.StoreUpgrades) error {
 	}
 
 	return nil
+}
+
+// wrapWithInterBlockCache resets the cache first: values cached from replaced
+// stores must not outlive them.
+func (rs *Store) wrapWithInterBlockCache(stores map[types.StoreKey]types.CommitStore) map[types.StoreKey]types.CommitStore {
+	rs.interBlockCache.Reset()
+
+	wrapped := make(map[types.StoreKey]types.CommitStore, len(stores))
+	for key, store := range stores {
+		// Only a primary CommitKVStore is wrapped: caching a branched store
+		// would keep values that are never committed.
+		if store.GetStoreType() == types.StoreTypeIAVL {
+			store = rs.interBlockCache.GetStoreCache(key, store.(types.CommitKVStore))
+		}
+		wrapped[key] = store
+	}
+
+	return wrapped
 }
 
 func (rs *Store) getCommitID(infos map[string]types.StoreInfo, name string) types.CommitID {
@@ -1042,18 +1066,7 @@ func (rs *Store) loadCommitStoreFromParams(key types.StoreKey, id types.CommitID
 		panic("recursive MultiStores not yet supported")
 
 	case types.StoreTypeIAVL:
-		store, err := iavl.LoadStoreWithOpts(db, rs.logger, key, id, params.initialVersion, rs.iavlCacheSize, rs.iavlDisableFastNode, iavltree.AsyncPruningOption(!rs.iavlSyncPruning))
-		if err != nil {
-			return nil, err
-		}
-		if rs.interBlockCache != nil {
-			// Wrap and get a CommitKVStore with inter-block caching. Note, this should
-			// only wrap the primary CommitKVStore, not any store that is already
-			// branched as that will create unexpected behavior.
-			store = rs.interBlockCache.GetStoreCache(key, store)
-		}
-
-		return store, err
+		return iavl.LoadStoreWithOpts(db, rs.logger, key, id, params.initialVersion, rs.iavlCacheSize, rs.iavlDisableFastNode, iavltree.AsyncPruningOption(!rs.iavlSyncPruning))
 
 	case types.StoreTypeDB:
 		return commitDBStoreAdapter{Store: dbadapter.Store{DB: db}}, nil

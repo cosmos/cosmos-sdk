@@ -489,6 +489,8 @@ func (key *MemoryStoreKey) String() string {
 
 // MultiStorePersistentCache defines an interface which provides inter-block
 // (persistent) caching capabilities for multiple CommitKVStores based on StoreKeys.
+// Implementations must be safe for concurrent use: queries call Unwrap while a
+// store reload calls Reset and GetStoreCache.
 type MultiStorePersistentCache interface {
 	// Wrap and return the provided CommitKVStore with an inter-block (persistent)
 	// cache.
@@ -497,7 +499,8 @@ type MultiStorePersistentCache interface {
 	// Return the underlying CommitKVStore for a StoreKey.
 	Unwrap(key StoreKey) CommitKVStore
 
-	// Reset the entire set of internal caches.
+	// Reset the entire set of internal caches. The multistore calls it on every
+	// load, so a later GetStoreCache must wrap the store it is given.
 	Reset()
 }
 

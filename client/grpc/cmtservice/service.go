@@ -4,6 +4,8 @@ import (
 	"context"
 
 	abci "github.com/cometbft/cometbft/abci/types"
+	coretypes "github.com/cometbft/cometbft/rpc/core/types"
+	cmttypes "github.com/cometbft/cometbft/types"
 	gogogrpc "github.com/cosmos/gogoproto/grpc"
 	"github.com/grpc-ecosystem/grpc-gateway/runtime"
 	"google.golang.org/grpc/codes"
@@ -106,12 +108,7 @@ func (s queryServer) GetBlockByHeight(ctx context.Context, req *GetBlockByHeight
 
 // GetLatestValidatorSet implements ServiceServer.GetLatestValidatorSet
 func (s queryServer) GetLatestValidatorSet(ctx context.Context, req *GetLatestValidatorSetRequest) (*GetLatestValidatorSetResponse, error) {
-	page, limit, err := qtypes.ParsePagination(req.Pagination)
-	if err != nil {
-		return nil, err
-	}
-
-	return ValidatorsOutput(ctx, s.clientCtx, nil, page, limit)
+	return validatorsByOffset(ctx, s.clientCtx, nil, req.Pagination)
 }
 
 func (m *GetLatestValidatorSetResponse) UnpackInterfaces(unpacker codectypes.AnyUnpacker) error {
@@ -128,11 +125,6 @@ func (m *GetLatestValidatorSetResponse) UnpackInterfaces(unpacker codectypes.Any
 
 // GetValidatorSetByHeight implements ServiceServer.GetValidatorSetByHeight
 func (s queryServer) GetValidatorSetByHeight(ctx context.Context, req *GetValidatorSetByHeightRequest) (*GetValidatorSetByHeightResponse, error) {
-	page, limit, err := qtypes.ParsePagination(req.Pagination)
-	if err != nil {
-		return nil, err
-	}
-
 	blockHeight, err := getBlockHeight(ctx, s.clientCtx)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to parse chain height")
@@ -142,7 +134,7 @@ func (s queryServer) GetValidatorSetByHeight(ctx context.Context, req *GetValida
 		return nil, status.Error(codes.InvalidArgument, "requested block height is bigger then the chain length")
 	}
 
-	r, err := ValidatorsOutput(ctx, s.clientCtx, &req.Height, page, limit)
+	r, err := validatorsByOffset(ctx, s.clientCtx, &req.Height, req.Pagination)
 	if err != nil {
 		return nil, err
 	}
@@ -160,15 +152,75 @@ func ValidatorsOutput(ctx context.Context, clientCtx client.Context, height *int
 		return nil, err
 	}
 
+	return validatorsResponse(vs.BlockHeight, vs.Total, vs.Validators)
+}
+
+// cometMaxPerPage is the largest page size CometBFT's /validators endpoint
+// returns. Larger per_page values are silently lowered to it.
+const cometMaxPerPage = 100
+
+// validatorsByOffset returns up to limit validators starting at offset, as
+// given in pageReq.
+//
+// CometBFT pages the validator set by page number and caps the page size at
+// cometMaxPerPage, so offset and limit can't be turned into a single page
+// request: an offset that isn't a multiple of the limit, or a limit above
+// cometMaxPerPage, would select the wrong validators. Instead, this fetches
+// the CometBFT pages that cover the requested range and slices them.
+func validatorsByOffset(ctx context.Context, clientCtx client.Context, height *int64, pageReq *qtypes.PageRequest) (*GetLatestValidatorSetResponse, error) {
+	offset := pageReq.GetOffset()
+	limit := pageReq.GetLimit()
+	if limit == 0 {
+		limit = qtypes.DefaultLimit
+	}
+
+	page := int(offset/cometMaxPerPage) + 1
+	skip := int(offset % cometMaxPerPage)
+
+	var (
+		vals  []*cmttypes.Validator
+		total int
+		res   *coretypes.ResultValidators
+	)
+	for {
+		var err error
+		res, err = getValidators(ctx, clientCtx, height, page, cometMaxPerPage)
+		if err != nil {
+			return nil, err
+		}
+		// Read the following pages at the same height, so they come from the
+		// same validator set when querying the latest one.
+		height = &res.BlockHeight
+		total = res.Total
+
+		if skip < len(res.Validators) {
+			vals = append(vals, res.Validators[skip:]...)
+		}
+		skip = 0
+
+		if uint64(len(vals)) >= limit || len(res.Validators) == 0 || page*cometMaxPerPage >= total {
+			break
+		}
+		page++
+	}
+
+	if uint64(len(vals)) > limit {
+		vals = vals[:limit]
+	}
+
+	return validatorsResponse(res.BlockHeight, total, vals)
+}
+
+func validatorsResponse(blockHeight int64, total int, vals []*cmttypes.Validator) (*GetLatestValidatorSetResponse, error) {
 	resp := GetLatestValidatorSetResponse{
-		BlockHeight: vs.BlockHeight,
-		Validators:  make([]*Validator, len(vs.Validators)),
+		BlockHeight: blockHeight,
+		Validators:  make([]*Validator, len(vals)),
 		Pagination: &qtypes.PageResponse{
-			Total: uint64(vs.Total),
+			Total: uint64(total),
 		},
 	}
 
-	for i, v := range vs.Validators {
+	for i, v := range vals {
 		pk, err := cryptocodec.FromCmtPubKeyInterface(v.PubKey)
 		if err != nil {
 			return nil, err

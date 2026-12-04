@@ -65,6 +65,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (client/grpc/cmtservice) [#27037](https://github.com/cosmos/cosmos-sdk/pull/27037) Return the validators at the requested `pagination.offset` in `GetLatestValidatorSet` and `GetValidatorSetByHeight`. The offset was turned into a CometBFT page number (`offset/limit + 1`), so an offset that isn't a multiple of the limit, or a limit above CometBFT's 100 validators per page, returned the wrong validators.
 * (x/feegrant) [#26990](https://github.com/cosmos/cosmos-sdk/pull/26990) Build the collections schema in `NewKeeper`, so `Keeper.Schema` lists the `allowances` and `allowances_queue` collections. It was left empty.
 * (errors) [#26948](https://github.com/cosmos/cosmos-sdk/pull/26948) Preserve gRPC status codes through standard Go error wrappers and joined errors inside an SDK-wrapped error.
 * (store) [#26787](https://github.com/cosmos/cosmos-sdk/pull/26787) clear in-flight snapshot state when creation fails.

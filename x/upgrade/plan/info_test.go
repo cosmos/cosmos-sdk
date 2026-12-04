@@ -224,6 +224,34 @@ func (s *InfoTestSuite) TestBinaryDownloadURLMapValidateBasic() {
 			errs: []string{"invalid os/arch", "badkey"},
 		},
 		{
+			name: "key with extra path segment",
+			urlMap: BinaryDownloadURLMap{
+				"linux/amd64/v2": addDummyChecksum("https://v1.cosmos.network/sdk"),
+			},
+			errs: []string{"invalid os/arch", "linux/amd64/v2"},
+		},
+		{
+			name: "key with trailing slash",
+			urlMap: BinaryDownloadURLMap{
+				"linux/amd64/": addDummyChecksum("https://v1.cosmos.network/sdk"),
+			},
+			errs: []string{"invalid os/arch", "linux/amd64/"},
+		},
+		{
+			name: "key with surrounding whitespace",
+			urlMap: BinaryDownloadURLMap{
+				" linux/amd64 ": addDummyChecksum("https://v1.cosmos.network/sdk"),
+			},
+			errs: []string{"invalid os/arch", " linux/amd64 "},
+		},
+		{
+			name: "key with a separator inside the os",
+			urlMap: BinaryDownloadURLMap{
+				"linux-musl/amd64": addDummyChecksum("https://v1.cosmos.network/sdk"),
+			},
+			errs: []string{"invalid os/arch", "linux-musl/amd64"},
+		},
+		{
 			name: "any key is valid",
 			urlMap: BinaryDownloadURLMap{
 				"any": addDummyChecksum("https://v1.cosmos.network/sdk"),

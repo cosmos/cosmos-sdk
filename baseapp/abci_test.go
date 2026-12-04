@@ -23,6 +23,10 @@ import (
 	protoio "github.com/cosmos/gogoproto/io"
 	"github.com/cosmos/gogoproto/jsonpb"
 	"github.com/cosmos/gogoproto/proto"
+	"github.com/hashicorp/go-metrics"
+	metricsprom "github.com/hashicorp/go-metrics/prometheus"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/common/model"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
@@ -36,6 +40,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/store/v2/snapshots"
 	snapshottypes "github.com/cosmos/cosmos-sdk/store/v2/snapshots/types"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
+	"github.com/cosmos/cosmos-sdk/telemetry"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	"github.com/cosmos/cosmos-sdk/testutil/testdata"
 	sdk "github.com/cosmos/cosmos-sdk/types"
@@ -2754,4 +2759,46 @@ func TestABCI_Race_Commit_Query(t *testing.T) {
 	cancel()
 
 	require.Equal(t, int64(1001), app.GetContextForCheckTx(nil).BlockHeight())
+}
+
+// TestABCI_Query_InvalidPathKeepsPrometheusMetricsValid ensures that a client
+// supplied ABCI query path with characters that are not valid in a Prometheus
+// metric name (e.g. '<', '>') does not break the Prometheus /metrics output.
+// Ref: https://github.com/cosmos/cosmos-sdk/issues/23472
+func TestABCI_Query_InvalidPathKeepsPrometheusMetricsValid(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	promSink, err := metricsprom.NewPrometheusSinkFrom(metricsprom.PrometheusOpts{
+		Expiration: time.Minute,
+		Registerer: reg,
+	})
+	require.NoError(t, err)
+
+	metricsConf := metrics.DefaultConfig("test")
+	metricsConf.EnableHostname = false
+	metricsConf.EnableRuntimeMetrics = false
+	_, err = metrics.NewGlobal(metricsConf, promSink)
+	require.NoError(t, err)
+	telemetry.EnableTelemetry() //nolint:staticcheck // the query path metrics still use the deprecated telemetry package
+	t.Cleanup(func() {
+		_, _ = telemetry.New(telemetry.Config{}) //nolint:staticcheck // resets the global telemetry enabled state
+		_, _ = metrics.NewGlobal(metrics.DefaultConfig(""), &metrics.BlackholeSink{})
+	})
+
+	suite := NewBaseAppSuite(t)
+	_, err = suite.baseApp.InitChain(&abci.RequestInitChain{
+		ConsensusParams: &cmtproto.ConsensusParams{},
+	})
+	require.NoError(t, err)
+
+	_, err = suite.baseApp.Query(context.TODO(), &abci.RequestQuery{
+		Path: "/cosmos/slashing/v1beta1/signing_infos/<validator-consensus-address>",
+	})
+	require.NoError(t, err)
+
+	mfs, err := reg.Gather()
+	require.NoError(t, err)
+	require.NotEmpty(t, mfs)
+	for _, mf := range mfs {
+		require.Truef(t, model.LegacyValidation.IsValidMetricName(mf.GetName()), "invalid prometheus metric name %q", mf.GetName())
+	}
 }

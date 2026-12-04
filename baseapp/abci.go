@@ -188,12 +188,17 @@ func (app *BaseApp) Query(ctx context.Context, req *abci.RequestQuery) (resp *ab
 		req.Height = app.LastBlockHeight()
 	}
 
+	// req.Path is client-controlled and is used below as a telemetry key, so
+	// sanitize it to the Prometheus metric-name charset first. Otherwise a path
+	// such as one containing '<' or '>' registers an invalid metric name and
+	// breaks the /metrics endpoint.
+	queryPath := sanitizeQueryMetricKey(req.Path)
 	//nolint:staticcheck // TODO: switch to OpenTelemetry
 	telemetry.IncrCounter(1, "query", "count")
 	//nolint:staticcheck // TODO: switch to OpenTelemetry
-	telemetry.IncrCounter(1, "query", req.Path)
+	telemetry.IncrCounter(1, "query", queryPath)
 	//nolint:staticcheck // TODO: switch to OpenTelemetry
-	defer telemetry.MeasureSince(telemetry.Now(), req.Path)
+	defer telemetry.MeasureSince(telemetry.Now(), queryPath)
 
 	if req.Path == QueryPathBroadcastTx {
 		return sdkerrors.QueryResult(errorsmod.Wrap(sdkerrors.ErrInvalidRequest, "can't route a broadcast tx message"), app.trace), nil
@@ -1267,6 +1272,24 @@ func SplitABCIQueryPath(requestPath string) (path []string) {
 	}
 
 	return path
+}
+
+// sanitizeQueryMetricKey replaces every character that is not valid in a
+// Prometheus metric name ([a-zA-Z0-9_:]) with '_'. Paths that were already
+// valid produce the same metric name as before, since the Prometheus sink
+// already maps '.', '/', '-', '=' and ' ' to '_'.
+func sanitizeQueryMetricKey(key string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z',
+			r >= 'A' && r <= 'Z',
+			r >= '0' && r <= '9',
+			r == '_', r == ':':
+			return r
+		default:
+			return '_'
+		}
+	}, key)
 }
 
 // FilterPeerByAddrPort filters peers by address/port.

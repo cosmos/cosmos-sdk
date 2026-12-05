@@ -38,6 +38,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (autocli) [#27038](https://github.com/cosmos/cosmos-sdk/pull/27038) Compare the `method_added_in` version against the dependency version as semver instead of as strings, so a command added in e.g. `cosmos-sdk 0.50.3` is no longer hidden when the app is built against `v0.50.10` or later.
 * (autocli) [#26735](https://github.com/cosmos/cosmos-sdk/pull/26735) Correctly encode `cosmos.Dec` fields supplied in positional JSON arguments.
 
 ## [v2.0.0-beta.11](https://github.com/cosmos/cosmos-sdk/tree/client/v2.0.0-beta.11) - 2025-05-30

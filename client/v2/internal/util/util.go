@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	cosmos_proto "github.com/cosmos/cosmos-proto"
+	"golang.org/x/mod/semver"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -61,7 +62,7 @@ func isSupportedVersion(methodDesc protoreflect.MethodDescriptor, buildInfo *deb
 			continue
 		}
 
-		return version <= dep.Version
+		return semver.Compare(version, dep.Version) <= 0
 	}
 
 	// if cannot find the module consider it isn't supported

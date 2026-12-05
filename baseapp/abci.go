@@ -99,6 +99,7 @@ func (app *BaseApp) InitChain(req *abci.RequestInitChain) (*abci.ResponseInitCha
 		initHeader.Height = req.InitialHeight
 		checkState := app.stateManager.GetState(execModeCheck)
 		checkState.SetContext(checkState.Context().WithBlockHeader(initHeader).
+			WithIsInitialBlock(true).
 			WithHeaderInfo(coreheader.Info{
 				ChainID: req.ChainId,
 				Height:  req.InitialHeight,

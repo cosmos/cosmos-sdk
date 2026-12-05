@@ -2,6 +2,7 @@ package keeper_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -25,6 +26,9 @@ type MockGovHooksReceiver struct {
 	AfterProposalVoteValid              bool
 	AfterProposalFailedMinDepositValid  bool
 	AfterProposalVotingPeriodEndedValid bool
+	AfterProposalCancelledValid         bool
+	CancelledProposalID                 uint64
+	AfterProposalCancelledErr           error
 }
 
 func (h *MockGovHooksReceiver) AfterProposalSubmission(ctx context.Context, proposalID uint64, proposerAddr sdk.AccAddress) error {
@@ -50,6 +54,12 @@ func (h *MockGovHooksReceiver) AfterProposalFailedMinDeposit(ctx context.Context
 func (h *MockGovHooksReceiver) AfterProposalVotingPeriodEnded(ctx context.Context, proposalID uint64) error {
 	h.AfterProposalVotingPeriodEndedValid = true
 	return nil
+}
+
+func (h *MockGovHooksReceiver) AfterProposalCancelled(ctx context.Context, proposalID uint64) error {
+	h.AfterProposalCancelledValid = true
+	h.CancelledProposalID = proposalID
+	return h.AfterProposalCancelledErr
 }
 
 func TestHooks(t *testing.T) {
@@ -102,4 +112,53 @@ func TestHooks(t *testing.T) {
 	ctx = ctx.WithBlockHeader(newHeader)
 	require.NoError(t, gov.EndBlocker(ctx, govKeeper))
 	require.True(t, govHooksReceiver.AfterProposalVotingPeriodEndedValid)
+}
+
+func TestAfterProposalCancelledHook(t *testing.T) {
+	minDeposit := v1.DefaultParams().MinDeposit
+	govKeeper, authKeeper, bankKeeper, stakingKeeper, _, _, _, ctx := setupGovKeeper(t)
+	addrs := simtestutil.AddTestAddrs(bankKeeper, stakingKeeper, ctx, 1, minDeposit[0].Amount)
+
+	authKeeper.EXPECT().AddressCodec().Return(address.NewBech32Codec("cosmos")).AnyTimes()
+	stakingKeeper.EXPECT().ValidatorAddressCodec().Return(address.NewBech32Codec("cosmosvaloper")).AnyTimes()
+
+	govHooksReceiver := MockGovHooksReceiver{}
+	keeper.UnsafeSetHooks(govKeeper, types.NewMultiGovHooks(&govHooksReceiver))
+
+	proposal, err := govKeeper.SubmitProposal(ctx, TestProposal, "", "test", "summary", addrs[0], false)
+	require.NoError(t, err)
+	require.False(t, govHooksReceiver.AfterProposalCancelledValid)
+
+	// a cancel that fails its checks doesn't call the hook
+	err = govKeeper.CancelProposal(ctx, proposal.Id, "cosmos1ghekyjucln7y67ntx7cf27m9dpuxxemn4c8g4r")
+	require.ErrorIs(t, err, types.ErrInvalidProposer)
+	require.False(t, govHooksReceiver.AfterProposalCancelledValid)
+
+	require.NoError(t, govKeeper.CancelProposal(ctx, proposal.Id, proposal.Proposer))
+	require.True(t, govHooksReceiver.AfterProposalCancelledValid)
+	require.Equal(t, proposal.Id, govHooksReceiver.CancelledProposalID)
+
+	// the proposal is already gone when the hook runs
+	_, err = govKeeper.Proposals.Get(ctx, proposal.Id)
+	require.Error(t, err)
+}
+
+func TestAfterProposalCancelledHookError(t *testing.T) {
+	minDeposit := v1.DefaultParams().MinDeposit
+	govKeeper, authKeeper, bankKeeper, stakingKeeper, _, _, _, ctx := setupGovKeeper(t)
+	addrs := simtestutil.AddTestAddrs(bankKeeper, stakingKeeper, ctx, 1, minDeposit[0].Amount)
+
+	authKeeper.EXPECT().AddressCodec().Return(address.NewBech32Codec("cosmos")).AnyTimes()
+	stakingKeeper.EXPECT().ValidatorAddressCodec().Return(address.NewBech32Codec("cosmosvaloper")).AnyTimes()
+
+	hookErr := errors.New("cleanup failed")
+	govHooksReceiver := MockGovHooksReceiver{AfterProposalCancelledErr: hookErr}
+	keeper.UnsafeSetHooks(govKeeper, types.NewMultiGovHooks(&govHooksReceiver))
+
+	proposal, err := govKeeper.SubmitProposal(ctx, TestProposal, "", "test", "summary", addrs[0], false)
+	require.NoError(t, err)
+
+	err = govKeeper.CancelProposal(ctx, proposal.Id, proposal.Proposer)
+	require.ErrorIs(t, err, hookErr)
+	require.True(t, govHooksReceiver.AfterProposalCancelledValid)
 }

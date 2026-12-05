@@ -31,6 +31,8 @@ The headline changes in this release are the removal of three legacy surfaces (`
     * [Fee Allocation Migration](#fee-allocation-migration)
 * [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
     * [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
+* [x/gov (unreleased)](#xgov-unreleased)
+    * [AfterProposalCancelled Hook](#afterproposalcancelled-hook)
 
 ## Breaking Changes
 
@@ -333,3 +335,20 @@ Genesis import applies the same trim. `InitGenesis` now compares the imported al
 ### Periodic Vesting Overflow Check
 
 `PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
+
+## x/gov (unreleased)
+
+### AfterProposalCancelled Hook
+
+`GovHooks` has a new method, `AfterProposalCancelled(ctx context.Context, proposalID uint64) error` ([#26939](https://github.com/cosmos/cosmos-sdk/issues/26939)). `Keeper.CancelProposal` calls it once the proposal, its votes and its deposits have been removed, so modules that create records from other gov hooks can clean them up when a proposal is cancelled. None of the other hooks run on cancellation.
+
+**Required action** if your app implements `GovHooks`: add the method. A no-op is enough if your module has nothing to clean up:
+
+```go
+func (h Hooks) AfterProposalCancelled(_ context.Context, _ uint64) error {
+	return nil
+}
+```
+
+The proposal is already deleted when the hook runs, so look up anything you need by the proposal ID in your own state. Returning an error fails the `MsgCancelProposal` transaction and nothing is cancelled.
+

@@ -870,6 +870,30 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 		}
 	}
 
+	// Refuse a tx holding a msg the circuit breaker disallows, nested msgs
+	// included, before the ante handler runs, so the tx pays no fee and stays
+	// out of the mempool and out of this node's proposals. FinalizeBlock skips
+	// the check: a tx refused before the ante handler keeps its sequence, so
+	// its signed bytes would run once the msg is allowed again. There the
+	// router refuses the msg after the ante handler has charged the fee and
+	// used the sequence. ProcessProposal skips it too, so a block holding a
+	// tripped tx is accepted rather than rejected, whatever mempool the
+	// proposer runs, and the tx fails in FinalizeBlock.
+	if mode != execModeFinalize && mode != execModeProcessProposal {
+		if err := app.checkTxMsgsAllowed(ctx, msgs); err != nil {
+			if mode == execModeReCheck {
+				errMempool := mempool.RemoveWithReason(ctx, app.mempool, tx, mempool.RemoveReason{
+					Caller: mempool.CallerRunTxRecheck,
+					Error:  err,
+				})
+				if errMempool != nil {
+					return gInfo, nil, nil, errors.Join(err, errMempool)
+				}
+			}
+			return gInfo, nil, nil, err
+		}
+	}
+
 	if app.anteHandler != nil {
 		var (
 			anteCtx sdk.Context

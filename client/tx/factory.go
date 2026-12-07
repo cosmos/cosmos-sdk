@@ -95,7 +95,10 @@ func NewFactoryCLI(clientCtx client.Context, flagSet *pflag.FlagSet) (Factory, e
 	unordered := clientCtx.Viper.GetBool(flags.FlagUnordered)
 
 	gasStr := clientCtx.Viper.GetString(flags.FlagGas)
-	gasSetting, _ := flags.ParseGasSetting(gasStr)
+	gasSetting, err := flags.ParseGasSetting(gasStr)
+	if err != nil {
+		return Factory{}, err
+	}
 
 	f := Factory{
 		txConfig:           clientCtx.TxConfig,

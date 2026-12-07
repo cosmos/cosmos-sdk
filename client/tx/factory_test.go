@@ -3,9 +3,11 @@ package tx
 import (
 	"testing"
 
+	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/require"
 
 	"github.com/cosmos/cosmos-sdk/client"
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	cryptocodec "github.com/cosmos/cosmos-sdk/crypto/codec"
@@ -210,4 +212,35 @@ func TestFactory_getSimSignatureDataErrors(t *testing.T) {
 		_, err := Factory{}.getSimSignatureData(pk)
 		require.ErrorContains(t, err, "failed to convert proto Any to public key")
 	})
+}
+
+func TestNewFactoryCLIGasSetting(t *testing.T) {
+	for _, tc := range []struct {
+		input    string
+		wantGas  uint64
+		simulate bool
+		wantErr  bool
+	}{
+		{input: "not-a-number", wantErr: true},
+		{input: "-1", wantErr: true},
+		{input: "18446744073709551616", wantErr: true},
+		{input: "", wantGas: flags.DefaultGasLimit},
+		{input: "auto", simulate: true},
+		{input: "12345", wantGas: 12345},
+		{input: "0"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			fs := pflag.NewFlagSet("test", pflag.ContinueOnError)
+			fs.String(flags.FlagGas, "", "")
+			require.NoError(t, fs.Set(flags.FlagGas, tc.input))
+			factory, err := NewFactoryCLI(client.Context{}, fs)
+			if tc.wantErr {
+				require.ErrorContains(t, err, "gas must be either integer or auto")
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.wantGas, factory.Gas())
+			require.Equal(t, tc.simulate, factory.SimulateAndExecute())
+		})
+	}
 }

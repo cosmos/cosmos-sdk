@@ -373,7 +373,10 @@ func NewSimulationAppInstance[T SimulationApp](
 	})
 	appOptions := make(simtestutil.AppOptionsMap)
 	appOptions[flags.FlagHome] = workDir
-	opts := []func(*baseapp.BaseApp){baseapp.SetChainID(tCfg.ChainID)}
+	// Sync pruning: async pruning starts a goroutine per IAVL store that runs until
+	// the store is closed, and BaseApp.Close does not close the stores, so every
+	// finished seed would keep its whole in-memory state alive.
+	opts := []func(*baseapp.BaseApp){baseapp.SetChainID(tCfg.ChainID), baseapp.SetIAVLSyncPruning(true)}
 	if tCfg.FauxMerkle {
 		opts = append(opts, FauxMerkleModeOpt)
 	}

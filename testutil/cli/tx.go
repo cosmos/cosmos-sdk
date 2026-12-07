@@ -6,6 +6,7 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
+	"github.com/cosmos/cosmos-sdk/testutil"
 	"github.com/cosmos/cosmos-sdk/testutil/network"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	authcli "github.com/cosmos/cosmos-sdk/x/auth/client/cli"
@@ -35,30 +36,42 @@ func CheckTxCode(network *network.Network, clientCtx client.Context, txHash stri
 // block, so it waits block by block until the transaction can be queried, up
 // to maxTxWaitBlocks blocks.
 func GetTxResponse(network *network.Network, clientCtx client.Context, txHash string) (sdk.TxResponse, error) {
-	var queryErr error
-	for range maxTxWaitBlocks {
-		if err := network.WaitForNextBlock(); err != nil {
-			return sdk.TxResponse{}, fmt.Errorf("failed to wait for next block: %w", err)
-		}
-
+	out, err := waitForTx(network.WaitForNextBlock, func() (testutil.BufferWriter, error) {
 		cmd := authcli.QueryTxCmd()
-		out, err := ExecTestCLICmd(clientCtx, cmd, []string{txHash, fmt.Sprintf("--%s=json", flags.FlagOutput)})
-		if err != nil {
-			// CometBFT reports a tx that is not yet committed and indexed as "not found".
-			if !strings.Contains(err.Error(), "not found") {
-				return sdk.TxResponse{}, err
-			}
-			queryErr = err
-			continue
-		}
-
-		var response sdk.TxResponse
-		if err := clientCtx.Codec.UnmarshalJSON(out.Bytes(), &response); err != nil {
-			return sdk.TxResponse{}, err
-		}
-
-		return response, nil
+		return ExecTestCLICmd(clientCtx, cmd, []string{txHash, fmt.Sprintf("--%s=json", flags.FlagOutput)})
+	})
+	if err != nil {
+		return sdk.TxResponse{}, fmt.Errorf("tx %s: %w", txHash, err)
 	}
 
-	return sdk.TxResponse{}, fmt.Errorf("tx %s not found after %d blocks: %w", txHash, maxTxWaitBlocks, queryErr)
+	var response sdk.TxResponse
+	if err := clientCtx.Codec.UnmarshalJSON(out.Bytes(), &response); err != nil {
+		return sdk.TxResponse{}, err
+	}
+
+	return response, nil
+}
+
+// waitForTx calls waitForNextBlock and then queryTx until queryTx succeeds,
+// up to maxTxWaitBlocks times. Only a "not found" query error is retried.
+func waitForTx(waitForNextBlock func() error, queryTx func() (testutil.BufferWriter, error)) (testutil.BufferWriter, error) {
+	var queryErr error
+	for range maxTxWaitBlocks {
+		if err := waitForNextBlock(); err != nil {
+			return nil, fmt.Errorf("failed to wait for next block: %w", err)
+		}
+
+		out, err := queryTx()
+		if err == nil {
+			return out, nil
+		}
+
+		// CometBFT reports a tx that is not yet committed and indexed as "not found".
+		if !strings.Contains(err.Error(), "not found") {
+			return nil, err
+		}
+		queryErr = err
+	}
+
+	return nil, fmt.Errorf("not committed after %d blocks: %w", maxTxWaitBlocks, queryErr)
 }

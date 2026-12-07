@@ -3,17 +3,22 @@ package gov
 import (
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/stretchr/testify/suite"
 
 	"cosmossdk.io/math"
 
+	"github.com/cosmos/cosmos-sdk/client/flags"
 	"github.com/cosmos/cosmos-sdk/testutil"
+	clitestutil "github.com/cosmos/cosmos-sdk/testutil/cli"
 	"github.com/cosmos/cosmos-sdk/testutil/network"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authcli "github.com/cosmos/cosmos-sdk/x/auth/client/cli"
 	"github.com/cosmos/cosmos-sdk/x/gov/client/cli"
 	govclitestutil "github.com/cosmos/cosmos-sdk/x/gov/client/testutil"
+	govtypes "github.com/cosmos/cosmos-sdk/x/gov/types"
 	v1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 	"github.com/cosmos/cosmos-sdk/x/gov/types/v1beta1"
 )
@@ -44,7 +49,7 @@ func (s *DepositTestSuite) submitProposal(val *network.Validator, initialDeposit
 		exactArgs = append(exactArgs, fmt.Sprintf("--%s=%s", cli.FlagDeposit, initialDeposit.String()))
 	}
 
-	_, err := govclitestutil.MsgSubmitLegacyProposal(
+	out, err := govclitestutil.MsgSubmitLegacyProposal(
 		val.ClientCtx,
 		val.Address.String(),
 		fmt.Sprintf("Text Proposal %s", name),
@@ -53,17 +58,38 @@ func (s *DepositTestSuite) submitProposal(val *network.Validator, initialDeposit
 		exactArgs...,
 	)
 	s.Require().NoError(err)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	var broadcast sdk.TxResponse
+	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &broadcast), out.String())
+	s.Require().Equal(uint32(0), broadcast.Code, broadcast.RawLog)
 
-	// query proposals, return the last's id
-	res, err := testutil.GetRequest(fmt.Sprintf("%s/cosmos/gov/v1/proposals", val.APIAddress))
-	s.Require().NoError(err)
-	var proposals v1.QueryProposalsResponse
-	err = s.cfg.Codec.UnmarshalJSON(res, &proposals)
-	s.Require().NoError(err)
-	s.Require().GreaterOrEqual(len(proposals.Proposals), 1)
+	// Read the proposal id from the committed tx. The tx can land a block
+	// later than expected, and the proposal list then still ends with the
+	// proposal of an earlier test.
+	var txRes sdk.TxResponse
+	s.Require().NoError(s.network.RetryForBlocks(func() error {
+		out, err := clitestutil.ExecTestCLICmd(val.ClientCtx, authcli.QueryTxCmd(),
+			[]string{broadcast.TxHash, fmt.Sprintf("--%s=json", flags.FlagOutput)})
+		if err != nil {
+			return err
+		}
+		return val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &txRes)
+	}, 10))
+	s.Require().Equal(uint32(0), txRes.Code, txRes.RawLog)
 
-	return proposals.Proposals[len(proposals.Proposals)-1].Id
+	for _, event := range txRes.Events {
+		if event.Type != govtypes.EventTypeSubmitProposal {
+			continue
+		}
+		for _, attr := range event.Attributes {
+			if attr.Key == govtypes.AttributeKeyProposalID {
+				id, err := strconv.ParseUint(attr.Value, 10, 64)
+				s.Require().NoError(err)
+				return id
+			}
+		}
+	}
+	s.FailNow("submit_proposal event not found", "tx %s", broadcast.TxHash)
+	return 0
 }
 
 func (s *DepositTestSuite) TearDownSuite() {
@@ -100,27 +126,19 @@ func (s *DepositTestSuite) TestQueryProposalAfterVotingPeriod() {
 	id := s.submitProposal(val, depositAmount, "TestQueryProposalAfterVotingPeriod")
 	proposalID := strconv.FormatUint(id, 10)
 
-	resp, err := testutil.GetRequest(fmt.Sprintf("%s/cosmos/gov/v1/proposals", val.APIAddress))
-	s.Require().NoError(err)
-	var proposals v1.QueryProposalsResponse
-	err = s.cfg.Codec.UnmarshalJSON(resp, &proposals)
-	s.Require().NoError(err)
-	s.Require().GreaterOrEqual(len(proposals.Proposals), 1)
-
 	// query proposal
-	resp, err = testutil.GetRequest(fmt.Sprintf("%s/cosmos/gov/v1/proposals/%s", val.APIAddress, proposalID))
+	resp, err := testutil.GetRequest(fmt.Sprintf("%s/cosmos/gov/v1/proposals/%s", val.APIAddress, proposalID))
 	s.Require().NoError(err)
 	var proposal v1.QueryProposalResponse
 	err = s.cfg.Codec.UnmarshalJSON(resp, &proposal)
 	s.Require().NoError(err)
+	s.Require().Equal(id, proposal.Proposal.Id)
 
-	// waiting for deposit and voting period to end
-	time.Sleep(25 * time.Second)
-
-	// query proposal
-	resp, err = testutil.GetRequest(fmt.Sprintf("%s/cosmos/gov/v1/proposals/%s", val.APIAddress, proposalID))
-	s.Require().NoError(err)
-	s.Require().Contains(string(resp), fmt.Sprintf("proposal %s doesn't exist", proposalID))
+	// the proposal is deleted once the deposit period ends without the minimum deposit
+	s.Require().Eventually(func() bool {
+		resp, err := testutil.GetRequest(fmt.Sprintf("%s/cosmos/gov/v1/proposals/%s", val.APIAddress, proposalID))
+		return err == nil && strings.Contains(string(resp), fmt.Sprintf("proposal %s doesn't exist", proposalID))
+	}, time.Minute, time.Second, "proposal %s still exists after the deposit period", proposalID)
 
 	// query deposits
 	deposits := s.queryDeposits(val, proposalID, false, "")

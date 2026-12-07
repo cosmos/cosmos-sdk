@@ -39,9 +39,10 @@ func usePorts(t *testing.T, pick func(attempt int, ports []string) []string) *in
 func TestNewRetriesTakenPort(t *testing.T) {
 	// freePorts order: API, RPC and gRPC of validator 0, then the proxy and
 	// P2P port of every validator. A taken RPC or P2P port fails the CometBFT
-	// node start; a taken gRPC port fails the gRPC server goroutine, which New
+	// node start; a taken API or gRPC port fails that server's goroutine, which New
 	// sees once LatestHeight returns, at least a second after the start.
 	testCases := map[string]int{
+		"api":  0,
 		"rpc":  1,
 		"grpc": 2,
 		"p2p":  4,
@@ -67,7 +68,7 @@ func TestNewRetriesTakenPort(t *testing.T) {
 
 			require.Equal(t, 2, *attempts)
 			val := n.Validators[0]
-			for _, addr := range []string{val.RPCAddress, val.AppConfig.GRPC.Address, val.P2PAddress} {
+			for _, addr := range []string{val.APIAddress, val.RPCAddress, val.AppConfig.GRPC.Address, val.P2PAddress} {
 				require.NotContains(t, addr, ":"+taken)
 			}
 

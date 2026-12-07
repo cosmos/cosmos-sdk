@@ -34,10 +34,10 @@ The headline changes in this release are the removal of three legacy surfaces (`
 
 ### CometBFT Upgrade
 
-Cosmos SDK v0.55 requires CometBFT `v0.40.1` (the v0.54.x line shipped with `v0.39.x`, ending at `v0.39.3` in v0.54.3). CometBFT `v0.40.1` is a security release, and it also accepts block times produced under the pre-fix rule, which a chain upgrading from `v0.38.x` requires to restart its nodes and block-sync across the upgrade. The SDK `go.mod` still pins `v0.40.0`, so set `github.com/cometbft/cometbft v0.40.1` in the app's `go.mod` explicitly. Relevant changes in CometBFT v0.40.0:
+Cosmos SDK v0.55 requires CometBFT `v0.40.1` (the v0.54.x line shipped with `v0.39.x`, ending at `v0.39.3` in v0.54.3). CometBFT `v0.40.1` is a security release. It also accepts block times produced under the pre-fix rule, and a chain upgrading from `v0.38.x` requires that to restart its nodes and block-sync across the upgrade. The SDK `go.mod` still pins `v0.40.0`, so set `github.com/cometbft/cometbft v0.40.1` in the app's `go.mod` explicitly. Relevant changes in CometBFT v0.40.0:
 
 * Expanded `MaxSignatureSize` and per-validator `MaxCommitSigBytes` to accommodate post-quantum (ML-DSA-65) signatures.
-* A fix for the application-side mempool (`mempool.type = "app"`, supported since CometBFT v0.39.2 / SDK v0.54.3): the default socket transport was missing the `InsertTx` / `ReapTxs` cases, causing node self-kill ([cometbft#5958](https://github.com/cometbft/cometbft/pull/5958)). Chains using an app-side mempool over the socket transport need v0.40.0.
+* A fix for the application-side mempool (`mempool.type = "app"`, supported since CometBFT v0.39.2 / SDK v0.54.3): the default socket transport was missing the `InsertTx` / `ReapTxs` cases, causing node self-kill ([cometbft#5958](https://github.com/cometbft/cometbft/pull/5958)). Chains using an app-side mempool over the socket transport need v0.40.0 or later.
 * Updated `DefaultBlockParams` ([cometbft#5987](https://github.com/cometbft/cometbft/pull/5987)). This changes defaults for new chains only; existing chains keep their on-chain consensus params.
 
 See the [CometBFT changelog](https://github.com/cometbft/cometbft/blob/main/CHANGELOG.md) for the full list.
@@ -225,7 +225,7 @@ v0.55 adds consensus key rotation to `x/staking` ([#26440](https://github.com/co
 
 Indexers, exchanges, and monitoring that key validators by consensus address must handle the mapping changing over a validator's lifetime. On-chain, `keeper.ValidatorByHistoricalConsAddr` resolves a validator from a rotated-away consensus address.
 
-Chains built on the enterprise `x/poa` module have their own `MsgRotateConsPubKey` with different semantics — no fee, no rate limit, an admin override, and a same-block swap with no rotation history. Because the old consensus address is gone immediately, modules that attribute `LastCommit` signatures or vote extensions by consensus address need extra care across the swap; see [Rotate a consensus key, PoA](https://docs.cosmos.network/sdk/latest/keys/rotate-validator-key-poa) for the caveats and the operator runbook.
+Chains built on the enterprise `x/poa` module have their own `MsgRotateConsPubKey`, which charges no fee, has no rate limit, allows an admin override, and swaps the key in the same block with no rotation history. Because the old consensus address is gone immediately, modules that attribute `LastCommit` signatures or vote extensions by consensus address need extra care across the swap; see [Rotate a consensus key, PoA](https://docs.cosmos.network/sdk/latest/keys/rotate-validator-key-poa) for the caveats and the operator runbook.
 
 The enterprise modules for release 2026.1 build on v0.55: Enterprise Groups `v1.1.0` and Enterprise PoA `v1.1.1`, both built against Cosmos SDK `v0.55.2` and CometBFT `v0.40.1`.
 

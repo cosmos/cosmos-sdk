@@ -179,6 +179,9 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				s.newCache = ibc.newCache
 				store := s.newStore()
 				tc.malleate(store)
+				if ibc.newCache != nil {
+					s.Require().IsType(&cache.CommitKVStoreCache{}, store.GetKVStore(s.storeKey))
+				}
 				s.Require().Equal(tc.expected, s.get(store))
 				s.Require().Equal(tc.queried, s.query(store))
 			})
@@ -195,7 +198,7 @@ func (s *InterBlockCacheSuite) TestCommittedDeletionUnmountsStore() {
 			upgrades := &types.StoreUpgrades{Deleted: []string{s.storeKey.Name()}}
 			s.Require().NoError(store.LoadLatestVersionAndUpgrade(upgrades))
 			store.Commit()
-			s.Require().Panics(func() { store.GetStore(s.storeKey) })
+			s.Require().PanicsWithValue("store does not exist for key: store", func() { store.GetStore(s.storeKey) })
 		})
 	}
 }

@@ -839,13 +839,15 @@ func (s *E2ETestSuite) TestCLIMultisignSortSignatures() {
 
 	// Send coins from validator to multisig.
 	sendTokens := sdk.NewInt64Coin(s.cfg.BondDenom, 10)
-	_, err = s.createBankMsg(
+	out, err := s.createBankMsg(
 		val1,
 		addr,
 		sdk.NewCoins(sendTokens),
 	)
 	s.Require().NoError(err)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	var txRes sdk.TxResponse
+	s.Require().NoError(val1.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &txRes))
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val1.ClientCtx, txRes.TxHash, 0))
 
 	resp, err = testutil.GetRequest(fmt.Sprintf("%s/cosmos/bank/v1beta1/balances/%s", val1.APIAddress, addr))
 	s.Require().NoError(err)

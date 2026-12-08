@@ -58,6 +58,7 @@ func TestInterBlockCacheSuite(t *testing.T) {
 func (s *InterBlockCacheSuite) SetupTest() {
 	s.storeKey = types.NewKVStoreKey("store")
 	s.key = []byte("key")
+	s.newCache = nil
 }
 
 func (s *InterBlockCacheSuite) newStore() *rootmulti.Store {

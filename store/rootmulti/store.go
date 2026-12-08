@@ -316,8 +316,7 @@ func (rs *Store) wrapWithInterBlockCache(stores map[types.StoreKey]types.CommitS
 
 	wrapped := make(map[types.StoreKey]types.CommitStore, len(stores))
 	for key, store := range stores {
-		// Only a primary CommitKVStore is wrapped: caching a branched store
-		// would keep values that are never committed.
+		// Only IAVL stores are cached; memory, transient and DB stores gain nothing from it.
 		if store.GetStoreType() == types.StoreTypeIAVL {
 			store = rs.interBlockCache.GetStoreCache(key, store.(types.CommitKVStore))
 		}

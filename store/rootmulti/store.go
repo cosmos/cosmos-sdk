@@ -69,7 +69,7 @@ type Store struct {
 	storesParams    map[types.StoreKey]storeParams
 	// CommitStore is a common interface to unify generic CommitKVStore of different value types
 	stores map[types.StoreKey]types.CommitStore
-	// unwrappedStores holds the same stores without the inter-block cache, for reads of committed versions.
+	// unwrappedStores holds stores without the inter-block cache, for reads of committed versions; change it with stores.
 	unwrappedStores map[types.StoreKey]types.CommitStore
 	keysByName      map[string]types.StoreKey
 	initialVersion  int64

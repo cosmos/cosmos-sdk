@@ -1,7 +1,6 @@
 package rootmulti_test
 
 import (
-	"fmt"
 	"io"
 	"testing"
 
@@ -17,11 +16,39 @@ import (
 	"github.com/cosmos/cosmos-sdk/store/v2/types"
 )
 
+type panickingUnwrapManager struct {
+	*cache.CommitKVStoreCacheManager
+}
+
+func (panickingUnwrapManager) Unwrap(types.StoreKey) types.CommitKVStore {
+	panic("rootmulti must not unwrap through the cache manager")
+}
+
+var interBlockCaches = []struct {
+	name     string
+	newCache func() types.MultiStorePersistentCache
+}{
+	{name: "none"},
+	{
+		name: "default",
+		newCache: func() types.MultiStorePersistentCache {
+			return cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize)
+		},
+	},
+	{
+		name: "custom",
+		newCache: func() types.MultiStorePersistentCache {
+			return panickingUnwrapManager{cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize)}
+		},
+	},
+}
+
 type InterBlockCacheSuite struct {
 	suite.Suite
 
 	storeKey *types.KVStoreKey
 	key      []byte
+	newCache func() types.MultiStorePersistentCache
 }
 
 func TestInterBlockCacheSuite(t *testing.T) {
@@ -33,11 +60,11 @@ func (s *InterBlockCacheSuite) SetupTest() {
 	s.key = []byte("key")
 }
 
-func (s *InterBlockCacheSuite) newStore(withCache bool) *rootmulti.Store {
+func (s *InterBlockCacheSuite) newStore() *rootmulti.Store {
 	store := rootmulti.NewStore(dbm.NewMemDB(), log.NewNopLogger())
 	store.MountStoreWithDB(s.storeKey, types.StoreTypeIAVL, nil)
-	if withCache {
-		store.SetInterBlockCache(cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize))
+	if s.newCache != nil {
+		store.SetInterBlockCache(s.newCache())
 	}
 	s.Require().NoError(store.LoadLatestVersion())
 	return store
@@ -88,7 +115,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 		{
 			name: "restore",
 			malleate: func(store *rootmulti.Store) {
-				source := s.newStore(false)
+				source := s.newStore()
 				s.commit(source, 1)
 				// A read of the still empty store caches the key as missing.
 				s.Require().Nil(s.get(store))
@@ -146,13 +173,28 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 
 	for _, tc := range testCases {
-		for _, withCache := range []bool{false, true} {
-			s.Run(fmt.Sprintf("%s/cache=%t", tc.name, withCache), func() {
-				store := s.newStore(withCache)
+		for _, ibc := range interBlockCaches {
+			s.Run(tc.name+"/cache="+ibc.name, func() {
+				s.newCache = ibc.newCache
+				store := s.newStore()
 				tc.malleate(store)
 				s.Require().Equal(tc.expected, s.get(store))
 				s.Require().Equal(tc.queried, s.query(store))
 			})
 		}
+	}
+}
+
+func (s *InterBlockCacheSuite) TestCommittedDeletionUnmountsStore() {
+	for _, ibc := range interBlockCaches {
+		s.Run("cache="+ibc.name, func() {
+			s.newCache = ibc.newCache
+			store := s.newStore()
+			s.commit(store, 1)
+			upgrades := &types.StoreUpgrades{Deleted: []string{s.storeKey.Name()}}
+			s.Require().NoError(store.LoadLatestVersionAndUpgrade(upgrades))
+			store.Commit()
+			s.Require().Panics(func() { store.GetStore(s.storeKey) })
+		})
 	}
 }

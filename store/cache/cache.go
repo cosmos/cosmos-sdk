@@ -89,11 +89,6 @@ func (cmgr *CommitKVStoreCacheManager) Reset() {
 	}
 }
 
-// Unwrap returns the CommitKVStore under the cache.
-func (ckv *CommitKVStoreCache) Unwrap() types.CommitKVStore {
-	return ckv.CommitKVStore
-}
-
 // CacheWrap implements the CacheWrapper interface
 func (ckv *CommitKVStoreCache) CacheWrap() types.CacheWrap {
 	return cachekv.NewStore(ckv)

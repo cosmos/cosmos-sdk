@@ -943,6 +943,7 @@ func newMultiStoreWithModifiedMounts(db dbm.DB, pruningOpts pruningtypes.Pruning
 func unmountStore(rootStore *Store, storeKeyName string) {
 	sk := rootStore.keysByName[storeKeyName]
 	delete(rootStore.stores, sk)
+	delete(rootStore.unwrappedStores, sk)
 	delete(rootStore.storesParams, sk)
 	delete(rootStore.keysByName, storeKeyName)
 }

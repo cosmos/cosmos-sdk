@@ -307,9 +307,13 @@ in the list exactly as given: resetting `/cosmos.bank.*` does not remove
 | `Params` | `GET /cosmos/safety/v1/params` | the params |
 | `DisabledList` | `GET /cosmos/safety/v1/disabled_list` | a page of disabled patterns |
 | `IsAllowed` | `GET /cosmos/safety/v1/is_allowed?msg_type_url=...` | whether the type URL may execute and, if not, the blocking entry in `blocked_by` |
+| `MatchingMsgs` | `GET /cosmos/safety/v1/matching_msgs?pattern=...` | the registered msg type URLs a trip of the pattern would block, sorted and unpaginated |
 
 `IsAllowed` returns `InvalidArgument` for anything but the exact type URL of a
 msg the app registers.
+
+`MatchingMsgs` is the dry run for a trip. It applies the protected and wrapper
+rules and ignores the operator scope and the disabled list.
 
 ## Genesis
 
@@ -466,8 +470,7 @@ including x/safety's `InitGenesis` from `RunMigrations` and each refused trip.
 
 ### Incident runbook
 
-1. Pick the narrowest pattern that covers the exploit's msgs, by the rules in
-   [Patterns](#patterns) and [Wrapper set](#wrapper-set).
+1. Preview the trip: `q safety matching-msgs --pattern <pattern>`.
 2. Trip with the operator key.
 3. Confirm: `q safety disabled-list`, and `q safety is-allowed` for the
    exploit's msg, which names the blocking entry in `blocked_by`.
@@ -567,6 +570,7 @@ authority sends `MsgUpdateParams` or `MsgReset` in a proposal file for
 simd q safety params --node <rpc>
 simd q safety disabled-list --node <rpc>
 simd q safety is-allowed --msg-type-url /cosmos.bank.v1beta1.MsgSend --node <rpc>
+simd q safety matching-msgs --pattern '/cosmos.bank.*' --node <rpc>
 ```
 
 For a blocked msg, `is-allowed` prints `blocked_by` and omits `allowed`, since
@@ -606,18 +610,105 @@ of `"operator"`.
 
 ## IBC, EVM and wasm
 
-IBC relayer msgs, `/cosmos.evm.vm.v1.MsgEthereumTx` and
-`/cosmwasm.wasm.v1.MsgExecuteContract` go through the router like any other
-msg, so the router refuses them in `FinalizeBlock` when a trip covers their
-type URLs. BaseApp checks only txs that reach `runTx` before the ante handler.
-The cosmos/evm mempool admits Ethereum txs through its own insert path and
-ante handler call, so a tripped Ethereum tx enters a block and fails at the
-router in `FinalizeBlock` after it pays its fee. Code that calls a keeper without a
-routed msg skips a selective trip; [Direct keeper calls](#direct-keeper-calls)
-lists the known paths. `/ibc.core.channel.v1.*` covers neither
-`/ibc.applications.transfer.v1.MsgTransfer` nor the IBC v2 channel msgs, so
-trip `/ibc.*` to stop all IBC traffic. Reset any trip that covers
-`MsgUpdateClient` before the shortest client trusting period ends.
+No test in this repo runs ibc-go, cosmos/evm or wasmd. ADR 077 lists the tests
+in those repos behind this section.
+
+### IBC relaying
+
+Relayers deliver packets, acks, timeouts and client updates as ordinary msgs,
+and the router checks each one.
+
+| Exact trip | Effect |
+| --- | --- |
+| `/ibc.core.channel.v1.MsgRecvPacket` | Inbound packets wait. One that times out refunds on its source chain; one delivered after the reset and before its timeout executes. |
+| `/ibc.core.channel.v1.MsgAcknowledgement` | Acks fail, so the chain refunds an error-acked packet only after the reset. |
+| `/ibc.core.client.v1.MsgUpdateClient` | No light client on the chain updates, so recv and ack fail proof verification. Misbehavior submissions fail too, since ibc-go v11 takes misbehavior in `MsgUpdateClient`. |
+
+`/ibc.core.channel.v1.*` does not cover
+`/ibc.applications.transfer.v1.MsgTransfer`, so the chain keeps escrowing
+sends it can neither ack nor time out until the reset. Add the `MsgTransfer`
+URL or trip `/ibc.*`.
+
+IBC v2 delivers packets with its own msgs:
+
+| Exact trip | Effect |
+| --- | --- |
+| `/ibc.core.channel.v2.MsgRecvPacket` | Inbound v2 packets wait, as with v1. |
+| `/ibc.core.channel.v2.MsgAcknowledgement` | v2 acks fail until the reset. |
+| `/ibc.core.channel.v2.MsgSendPacket` | Outbound v2 packets that a user sends directly, including ICS20 payloads, fail. A `MsgTransfer` trip does not cover them. |
+
+A trip of the v1 channel msgs does not stop v2 packets. On a chain that wires
+IBC v2, trip both versions, or `/ibc.core.channel.*`.
+
+x/safety does not protect `MsgRecoverClient`, so while a trip covers it gov
+refuses a proposal that wraps it at submission, and a proposal stored before
+the trip fails at execution.
+
+Under `*` every IBC msg fails. After the reset, packets inside their timeout
+relay and ack, and packets past it refund on their source.
+
+### ICS20 transfers
+
+The router refuses a routed `MsgTransfer` under a trip. Released
+packet-forward-middleware calls the transfer keeper's `Transfer` method
+directly, so a forward still escrows and sends. Once it forwards the
+`MsgTransfer` with `msgservice.Dispatch`, a trip refuses the forward: the
+middle chain writes an error ack and the previous hop refunds the sender. The cosmos/evm ICS20 precompile reverts with nothing
+escrowed once it runs the msg with `msgservice.Dispatch`.
+
+### Interchain account hosts
+
+The ICA host routes packet msgs through the router. For a tripped msg the host
+returns an error ack, `ABCI code: 10: error handling packet: see events for
+details`, and moves no funds; the x/safety reason appears only in the host
+chain's events. `CheckTx` cannot see msgs inside packet data, so the
+`MsgRecvPacket` succeeds and pays its fee. Protected msgs run: under
+`/cosmos.*` a gov `MsgVote` sent through an interchain account executes.
+
+### EVM chains
+
+cosmos/evm sends every EVM tx as `/cosmos.evm.vm.v1.MsgEthereumTx`. Under an
+exact trip of it, or `*`, the router refuses every EVM tx, precompile calls
+included.
+
+* BaseApp checks a tx before the ante handler only when the tx reaches
+  `runTx`. The cosmos/evm mempool admits EVM txs from JSON-RPC, `InsertTx`
+  and its `CheckTx` handler, and runs the ante handler without `runTx`; a
+  tripped EVM tx therefore enters the mempool. The cosmos/evm
+  `PrepareProposal` verifier skips `runTx`, and the proposer includes the tx.
+  `ProcessProposal` skips the check, so validators accept the block, and the
+  tx fails at the router in `FinalizeBlock` with code 10, pays its fee and
+  uses its nonce.
+* `eth_call` and `eth_estimateGas` route no `MsgEthereumTx`, so under its trip
+  a value transfer estimates at 21000 gas and a gov precompile vote simulates
+  as a success. A precompile that runs a tripped msg with `Dispatch` fails in
+  both.
+* An EVM value transfer moves the native denom without a bank msg, so a
+  `/cosmos.bank.v1beta1.MsgSend` trip does not stop it.
+* IBC callbacks run contract code with `CallEVMWithData`, not a
+  `MsgEthereumTx`, so a trip of `MsgEthereumTx` does not stop a callback. Trip
+  the IBC msg that delivers it, such as `MsgRecvPacket` or
+  `MsgAcknowledgement`. Precompile calls inside the callback are still
+  checked.
+
+### CosmWasm contracts
+
+wasmd routes `BankMsg::Send`, staking, gov, `CosmosMsg::Any`, Stargate and
+`IbcMsg::Transfer` msgs through the router, so a tripped SDK msg fails the
+contract execution and moves no funds. `CheckTx` admits the outer
+`MsgExecuteContract`. Gov msgs stay protected.
+
+`BankMsg::Burn` and `IbcMsg::SendPacket` call keepers directly and skip a
+selective trip. The bank module defines no `MsgBurn`, so a trip of
+`/cosmos.bank.v1beta1.MsgBurn` fails with code 7.
+
+A contract that sends a tripped msg as a submessage with `ReplyOn::Error`
+continues, and sees only `codespace: safety, code: 10` in its reply.
+
+A contract runs on packet receive, ack and timeout without a
+`MsgExecuteContract`, so a trip of `MsgExecuteContract` does not stop it. Trip
+the IBC msg that delivers the packet. Msgs the contract emits are still
+checked.
 
 ## Known gaps
 

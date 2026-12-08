@@ -47,6 +47,12 @@ func (s *InterBlockCacheSuite) get(store *rootmulti.Store) []byte {
 	return store.GetKVStore(s.storeKey).Get(s.key)
 }
 
+func (s *InterBlockCacheSuite) query(store *rootmulti.Store) []byte {
+	branch, err := store.CacheMultiStoreWithVersion(store.LastCommitID().Version)
+	s.Require().NoError(err)
+	return branch.GetKVStore(s.storeKey).Get(s.key)
+}
+
 func (s *InterBlockCacheSuite) commit(store *rootmulti.Store, value byte) {
 	store.GetKVStore(s.storeKey).Set(s.key, []byte{value})
 	store.Commit()
@@ -76,6 +82,8 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 		// malleate fills the cache, then replaces the stores under it.
 		malleate func(store *rootmulti.Store)
 		expected []byte
+		// queried is read from the last committed version, which skips the inter-block cache.
+		queried []byte
 	}{
 		{
 			name: "restore",
@@ -87,6 +95,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				s.restore(source, store)
 			},
 			expected: []byte{1},
+			queried:  []byte{1},
 		},
 		{
 			name: "rollback",
@@ -96,6 +105,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				s.Require().NoError(store.RollbackToVersion(1))
 			},
 			expected: []byte{1},
+			queried:  []byte{1},
 		},
 		{
 			name: "load an older version",
@@ -105,6 +115,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				s.Require().NoError(store.LoadVersion(1))
 			},
 			expected: []byte{1},
+			queried:  []byte{1},
 		},
 		{
 			name: "failed load keeps the current stores",
@@ -119,6 +130,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				s.Require().Same(before, store.GetStore(s.storeKey))
 			},
 			expected: []byte{1},
+			queried:  []byte{1},
 		},
 		{
 			name: "upgrade deletes the store",
@@ -128,6 +140,8 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				s.Require().NoError(store.LoadLatestVersionAndUpgrade(upgrades))
 			},
 			expected: nil,
+			// The deletion is committed with the next block.
+			queried: []byte{1},
 		},
 	}
 
@@ -137,6 +151,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 				store := s.newStore(withCache)
 				tc.malleate(store)
 				s.Require().Equal(tc.expected, s.get(store))
+				s.Require().Equal(tc.queried, s.query(store))
 			})
 		}
 	}

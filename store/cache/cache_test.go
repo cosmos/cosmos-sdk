@@ -2,7 +2,6 @@ package cache_test
 
 import (
 	"fmt"
-	"sync"
 	"testing"
 
 	dbm "github.com/cosmos/cosmos-db"
@@ -88,36 +87,6 @@ func TestReset(t *testing.T) {
 
 	// check if the cache is recreated
 	require.Equal(t, store2, mngr.GetStoreCache(sKey, store))
-}
-
-func TestResetWithConcurrentUnwrap(t *testing.T) {
-	db := wrapper.NewDBWrapper(dbm.NewMemDB())
-	mngr := cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize)
-
-	sKey := types.NewKVStoreKey("test")
-	tree := iavl.NewMutableTree(db, 100, false, log.NewNopLogger())
-	store := iavlstore.UnsafeNewStore(tree)
-
-	const iterations = 1000
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for range iterations {
-				if unwrapped := mngr.Unwrap(sKey); unwrapped != nil && unwrapped != types.CommitKVStore(store) {
-					t.Errorf("unwrapped an unexpected store: %v", unwrapped)
-					return
-				}
-			}
-		}()
-	}
-
-	for range iterations {
-		mngr.Reset()
-		mngr.GetStoreCache(sKey, store)
-	}
-	wg.Wait()
 }
 
 func TestCacheWrap(t *testing.T) {

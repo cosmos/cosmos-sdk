@@ -40,7 +40,9 @@ jobs:
           #                 Pulled via libp2->pion/stun. Tracking: https://github.com/libp2p/go-libp2p/issues/3464
           # - GO-2026-5932: golang.org/x/crypto openpgp armor. No fixed release yet,
           #                 called from crypto/armor.go (key export/import armoring).
-          IGNORED_VULNS="GO-2025-3443 GO-2026-4479 GO-2026-5932"
+          # - GO-2026-6278: gorilla/websocket weak PRNG for mask key. No tagged release with the fix,
+          #                 only pseudo-version v1.5.4-0.20240701034025-d67f41855da4.
+          IGNORED_VULNS="GO-2025-3443 GO-2026-4479 GO-2026-5932 GO-2026-6278"
 
           for vuln in $vulnerabilities; do
             if ! echo "$IGNORED_VULNS" | grep -qw "$vuln"; then

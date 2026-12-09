@@ -38,7 +38,7 @@ Ref: https://github.com/commitizen/conventional-commit-types/blob/v3.0.0/index.j
 
 ### Improvements
 
-* [#PRNUM](https://github.com/cosmos/cosmos-sdk/pull/PRNUM) Bump indirect dependencies.
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump indirect dependencies.
 
 ## [math/v1.5.3](https://github.com/cosmos/cosmos-sdk/releases/tag/math/v1.5.3) - 2025-04-04
 

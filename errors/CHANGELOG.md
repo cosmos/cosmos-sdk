@@ -33,7 +33,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
-* [#PRNUM](https://github.com/cosmos/cosmos-sdk/pull/PRNUM) Bump `github.com/stretchr/testify` from v1.11.1 to v1.12.1 and `google.golang.org/grpc` from v1.85.0 to v1.85.1.
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump `github.com/stretchr/testify` from v1.11.1 to v1.12.1 and `google.golang.org/grpc` from v1.85.0 to v1.85.1.
 
 ### Bug Fixes
 

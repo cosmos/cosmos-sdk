@@ -33,7 +33,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
-* [#PRNUM](https://github.com/cosmos/cosmos-sdk/pull/PRNUM) Bump indirect dependencies.
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump indirect dependencies.
 
 ## [v0.2.0-rc.2](https://github.com/cosmos/cosmos-sdk/releases/tag/tools/confix/v0.2.0-rc.2) - 2025-01-16
 

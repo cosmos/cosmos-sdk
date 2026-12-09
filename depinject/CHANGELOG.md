@@ -24,7 +24,7 @@ Each entry must include the Github issue reference in the following format:
 
 ### Improvements
 
-* [#PRNUM](https://github.com/cosmos/cosmos-sdk/pull/PRNUM) Bump `google.golang.org/grpc` from v1.84.0 to v1.85.1 and `google.golang.org/protobuf` from v1.36.11 to v1.36.12.
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump `google.golang.org/grpc` from v1.84.0 to v1.85.1 and `google.golang.org/protobuf` from v1.36.11 to v1.36.12.
 
 ## 1.2.0 
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 
 	gogogrpc "github.com/cosmos/gogoproto/grpc"
@@ -162,7 +163,11 @@ func CalculateGas(
 		return nil, 0, err
 	}
 
-	return simRes, uint64(txf.GasAdjustment() * float64(simRes.GasInfo.GasUsed)), nil
+	adjusted := txf.GasAdjustment() * float64(simRes.GasInfo.GasUsed)
+	if math.IsNaN(adjusted) || adjusted < 0 || adjusted >= math.Ldexp(1, 64) {
+		return nil, 0, fmt.Errorf("adjusted gas estimate is out of uint64 range: %v", adjusted)
+	}
+	return simRes, uint64(adjusted), nil
 }
 
 // SignWithPrivKey signs a given tx with the given private key, and returns the

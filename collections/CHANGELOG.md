@@ -31,6 +31,10 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## [Unreleased]
 
+### Improvements
+
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump indirect dependencies.
+
 ## [v1.4.1](https://github.com/cosmos/cosmos-sdk/releases/tag/collections%2Fv1.4.1)
 
 ### Bug Fixes

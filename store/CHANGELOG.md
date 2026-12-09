@@ -31,6 +31,8 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
+* [#PRNUM](https://github.com/cosmos/cosmos-sdk/pull/PRNUM) Bump `google.golang.org/grpc` from v1.85.0 to v1.85.1.
+
 ### Deprecated
 
 ### Bug Fixes

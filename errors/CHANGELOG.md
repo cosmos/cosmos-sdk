@@ -31,6 +31,10 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## [Unreleased]
 
+### Improvements
+
+* [#PRNUM](https://github.com/cosmos/cosmos-sdk/pull/PRNUM) Bump `github.com/stretchr/testify` from v1.11.1 to v1.12.1 and `google.golang.org/grpc` from v1.85.0 to v1.85.1.
+
 ### Bug Fixes
 
 * [#26948](https://github.com/cosmos/cosmos-sdk/pull/26948) Preserve gRPC status codes through standard Go error wrappers and joined errors inside an SDK-wrapped error.

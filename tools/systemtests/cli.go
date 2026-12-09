@@ -213,7 +213,7 @@ func (c CLIWrapper) RunCommandWithInputAndArgs(input io.Reader, args ...string) 
 func (c CLIWrapper) AwaitTxCommitted(submitResp string, timeout ...time.Duration) (string, bool) {
 	c.t.Helper()
 	RequireTxSuccess(c.t, submitResp)
-	txHash := gjson.Get(submitResp, "txhash")
+	txHash := gjson.Get(txResponseJSON(submitResp), "txhash")
 	require.True(c.t, txHash.Exists())
 	var txResult string
 	for i := 0; i < 3; i++ { // max blocks to wait for a commit
@@ -485,13 +485,23 @@ func RequireTxFailure(t *testing.T, got string, containsMsgs ...string) {
 	}
 }
 
+// txResponseJSON returns the JSON part of a tx command output. With --gas=auto
+// the CLI prints a "gas estimate: N" line before the JSON response.
+func txResponseJSON(out string) string {
+	if i := strings.IndexByte(out, '{'); i > 0 {
+		return out[i:]
+	}
+	return out
+}
+
 func parseResultCode(t *testing.T, got string) (int64, string) {
 	t.Helper()
-	code := gjson.Get(got, "code")
+	rsp := txResponseJSON(got)
+	code := gjson.Get(rsp, "code")
 	require.True(t, code.Exists(), "got response: %q", got)
 
 	details := got
-	if log := gjson.Get(got, "raw_log"); log.Exists() && len(log.String()) != 0 {
+	if log := gjson.Get(rsp, "raw_log"); log.Exists() && len(log.String()) != 0 {
 		details = log.String()
 	}
 	return code.Int(), details

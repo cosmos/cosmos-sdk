@@ -2,6 +2,7 @@ package rootmulti_test
 
 import (
 	"io"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -211,7 +212,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 }
 
-// queryLatest branches the last committed version, as a gRPC query does off the ABCI lock, until stop is closed.
+// queryLatest runs off the ABCI lock like a gRPC query; a racing reload is caught reliably only under -race.
 func queryLatest(store *rootmulti.Store, stop <-chan struct{}, queries *atomic.Int64) error {
 	for {
 		select {
@@ -264,16 +265,20 @@ func (s *InterBlockCacheSuite) TestQueryDuringReload() {
 
 			var queries atomic.Int64
 			stop := make(chan struct{})
+			stopQueries := sync.OnceFunc(func() { close(stop) })
+			defer stopQueries()
 			queryErr := make(chan error, 1)
 			go func() { queryErr <- queryLatest(store, stop, &queries) }()
+			queriedPast := func(n int64) func() bool {
+				return func() bool { return queries.Load() > n || len(queryErr) > 0 }
+			}
 
 			if store.LastCommitID().Version > 0 {
-				s.Require().Eventually(func() bool { return queries.Load() > 0 }, time.Second, time.Millisecond, "no query ran before the reload")
+				s.Require().Eventually(queriedPast(0), time.Second, time.Millisecond, "no query ran before the reload")
 			}
 			tc.reload(store)
-			after := queries.Load()
-			s.Require().Eventually(func() bool { return queries.Load() > after }, time.Second, time.Millisecond, "no query ran after the reload")
-			close(stop)
+			s.Require().Eventually(queriedPast(queries.Load()), time.Second, time.Millisecond, "no query ran after the reload")
+			stopQueries()
 			s.Require().NoError(<-queryErr)
 		})
 	}

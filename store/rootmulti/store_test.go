@@ -3,6 +3,7 @@ package rootmulti
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"math/rand"
 	"sync"
 	"testing"
@@ -338,6 +339,14 @@ func TestMultistoreLoadWithUpgrade(t *testing.T) {
 	require.Contains(t, mountedBeforeCommit.unwrappedStores, store3Key)
 	require.NotContains(t, restore.mounted.Load().stores, store3Key)
 	require.NotContains(t, restore.mounted.Load().unwrappedStores, store3Key)
+
+	// Same for a reload: it must publish new stores, not refill the ones a query holds.
+	mountedBeforeLoad := restore.mounted.Load()
+	storesBeforeLoad, unwrappedBeforeLoad := maps.Clone(mountedBeforeLoad.stores), maps.Clone(mountedBeforeLoad.unwrappedStores)
+	require.NoError(t, restore.LoadLatestVersion())
+	require.NotSame(t, mountedBeforeLoad, restore.mounted.Load())
+	requireSameStores(t, storesBeforeLoad, mountedBeforeLoad.stores)
+	requireSameStores(t, unwrappedBeforeLoad, mountedBeforeLoad.unwrappedStores)
 
 	reload, _ := newMultiStoreWithModifiedMounts(db, pruningtypes.NewPruningOptions(pruningtypes.PruningNothing))
 	// unmount store3 since store3 was deleted
@@ -953,6 +962,14 @@ func checkStore(t *testing.T, store *Store, expect, got types.CommitID) {
 	t.Helper()
 	require.Equal(t, expect, got)
 	require.Equal(t, expect, store.LastCommitID())
+}
+
+func requireSameStores(t *testing.T, expected, actual map[types.StoreKey]types.CommitStore) {
+	t.Helper()
+	require.Len(t, actual, len(expected))
+	for key, store := range expected {
+		require.Same(t, store, actual[key], key.Name())
+	}
 }
 
 func checkContains(tb testing.TB, info []types.StoreInfo, wanted []string) {

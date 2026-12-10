@@ -407,11 +407,15 @@ func TestCommitAndReloadPublishNewStores(t *testing.T) {
 			requirePublishedUnchanged(func() { store.Commit() })
 			require.NotContains(t, store.mounted.Load().stores, testStoreKey3)
 			require.NotContains(t, store.mounted.Load().unwrappedStores, testStoreKey3)
-			require.NotContains(t, store.mounted.Load().keysByName, testStoreKey3.Name())
+			require.Equal(t, store.keysByName, store.mounted.Load().keysByName)
+			require.NotContains(t, store.keysByName, testStoreKey3.Name())
 			require.Contains(t, store.mounted.Load().stores, testStoreKey1)
 			require.NotNil(t, store.GetStoreByName(testStoreKey1.Name()))
 
-			requirePublishedUnchanged(func() { require.NoError(t, store.LoadLatestVersion()) })
+			requirePublishedUnchanged(func() {
+				store.MountStoreWithDB(types.NewTransientStoreKey("late"), types.StoreTypeTransient, nil)
+				require.NoError(t, store.LoadLatestVersion())
+			})
 		})
 	}
 }
@@ -991,7 +995,7 @@ func unmountStore(rootStore *Store, storeKeyName string) {
 	sk := rootStore.keysByName[storeKeyName]
 	delete(rootStore.storesParams, sk)
 	delete(rootStore.keysByName, storeKeyName)
-	rootStore.mounted.Store(rootStore.mounted.Load().without(map[types.StoreKey]bool{sk: true}, rootStore.keysByName))
+	rootStore.publish(rootStore.mounted.Load().without(map[types.StoreKey]bool{sk: true}))
 }
 
 func checkStore(t *testing.T, store *Store, expect, got types.CommitID) {

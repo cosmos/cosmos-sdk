@@ -212,16 +212,26 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 }
 
-// A reload racing queryLatest is reliably caught only under -race.
-func queryLatest(store *rootmulti.Store, storeName string, stop <-chan struct{}, queries *atomic.Int64) error {
+// A reload racing these lookups is reliably caught only under -race.
+// Stops at the name lookup: iavl.Store.Query still reads the live MutableTree during Commit.
+func lookupStoreByName(store *rootmulti.Store, storeName string, stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		store.GetStoreByName(storeName)
+	}
+}
+
+func queryLatest(store *rootmulti.Store, stop <-chan struct{}, queries *atomic.Int64) error {
 	for {
 		select {
 		case <-stop:
 			return nil
 		default:
 		}
-		// Stops at the name lookup: iavl.Store.Query still reads the live MutableTree during Commit.
-		store.GetStoreByName(storeName)
 		// gRPC rejects queries until a version is committed or restored.
 		if version := store.LastCommitID().Version; version > 0 {
 			if _, err := store.CacheMultiStoreWithVersion(version); err != nil {
@@ -267,10 +277,16 @@ func (s *InterBlockCacheSuite) TestQueryDuringReload() {
 
 			var queries atomic.Int64
 			stop := make(chan struct{})
-			stopQueries := sync.OnceFunc(func() { close(stop) })
+			var lookups sync.WaitGroup
+			stopQueries := sync.OnceFunc(func() {
+				close(stop)
+				lookups.Wait()
+			})
 			defer stopQueries()
+			// A loop of name lookups alone keeps other synchronization from hiding the race.
+			lookups.Go(func() { lookupStoreByName(store, s.storeKey.Name(), stop) })
 			queryErr := make(chan error, 1)
-			go func() { queryErr <- queryLatest(store, s.storeKey.Name(), stop, &queries) }()
+			go func() { queryErr <- queryLatest(store, stop, &queries) }()
 			queriedPast := func(n int64) func() bool {
 				return func() bool { return queries.Load() > n || len(queryErr) > 0 }
 			}

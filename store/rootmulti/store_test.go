@@ -1317,8 +1317,8 @@ func TestStoreCloseWaitsForPruneQueuedBeforeReload(t *testing.T) {
 			closed := make(chan error, 1)
 			go func() { closed <- ms.Close() }()
 			select {
-			case <-closed:
-				t.Fatal("Close returned while the prune was still running")
+			case err := <-closed:
+				t.Fatalf("Close returned (err=%v) while the prune was still running", err)
 			case <-time.After(time.Second):
 			}
 			release()

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"cosmossdk.io/errors"
 	"cosmossdk.io/log/v2"
 
+	"github.com/cosmos/cosmos-sdk/store/v2/cache"
 	"github.com/cosmos/cosmos-sdk/store/v2/cachemulti"
 	"github.com/cosmos/cosmos-sdk/store/v2/iavl"
 	sdkmaps "github.com/cosmos/cosmos-sdk/store/v2/internal/maps"
@@ -1189,4 +1191,155 @@ func TestEarliestVersionPersistence(t *testing.T) {
 	// Earliest version should be persisted and restored
 	require.Equal(t, earliestBeforeRestart, ms2.EarliestVersion(),
 		"earliest version should persist across restarts")
+}
+
+// lateOpDB counts reads and iterations after Close. With holdPrune set,
+// the first write containing deletes waits for holdPrune to close.
+type lateOpDB struct {
+	dbm.DB
+	closed atomic.Bool
+	late   atomic.Int64
+
+	holdPrune chan struct{}
+	pruneHeld chan struct{}
+	heldOnce  sync.Once
+}
+
+func (d *lateOpDB) hit() {
+	if d.closed.Load() {
+		d.late.Add(1)
+	}
+}
+
+func (d *lateOpDB) Close() error { d.closed.Store(true); return d.DB.Close() }
+
+func (d *lateOpDB) Get(k []byte) ([]byte, error) { d.hit(); return d.DB.Get(k) }
+
+func (d *lateOpDB) Has(k []byte) (bool, error) { d.hit(); return d.DB.Has(k) }
+
+func (d *lateOpDB) Iterator(s, e []byte) (dbm.Iterator, error) { d.hit(); return d.DB.Iterator(s, e) }
+
+func (d *lateOpDB) ReverseIterator(s, e []byte) (dbm.Iterator, error) {
+	d.hit()
+	return d.DB.ReverseIterator(s, e)
+}
+
+func (d *lateOpDB) NewBatch() dbm.Batch { d.hit(); return d.wrap(d.DB.NewBatch()) }
+
+func (d *lateOpDB) NewBatchWithSize(n int) dbm.Batch {
+	d.hit()
+	return d.wrap(d.DB.NewBatchWithSize(n))
+}
+
+func (d *lateOpDB) wrap(b dbm.Batch) dbm.Batch {
+	if d.holdPrune == nil {
+		return b
+	}
+	return &pruneBatch{Batch: b, db: d}
+}
+
+type pruneBatch struct {
+	dbm.Batch
+	db      *lateOpDB
+	deletes atomic.Bool
+}
+
+func (b *pruneBatch) Delete(k []byte) error { b.deletes.Store(true); return b.Batch.Delete(k) }
+
+func (b *pruneBatch) Write() error { b.hold(); return b.Batch.Write() }
+
+func (b *pruneBatch) WriteSync() error { b.hold(); return b.Batch.WriteSync() }
+
+func (b *pruneBatch) hold() {
+	if b.deletes.Load() {
+		b.db.heldOnce.Do(func() { close(b.db.pruneHeld) })
+		<-b.db.holdPrune
+	}
+}
+
+// newStoreWithQueuedPrune mounts one IAVL store on db and commits to it. The
+// last commit queues one large async prune.
+func newStoreWithQueuedPrune(t *testing.T, db dbm.DB, withCache bool) *Store {
+	t.Helper()
+	const commits = 100
+	ms := NewStore(db, log.NewNopLogger())
+	ms.SetPruning(pruningtypes.NewCustomPruningOptions(2, commits))
+	ms.MountStoreWithDB(testStoreKey1, types.StoreTypeIAVL, nil)
+	if withCache {
+		ms.SetInterBlockCache(cache.NewCommitKVStoreCacheManager(1000))
+	}
+	require.NoError(t, ms.LoadLatestVersion())
+	kv := ms.getCommitKVStore(testStoreKey1)
+	for i := range commits {
+		for j := range 100 {
+			kv.Set([]byte(fmt.Sprintf("k%d-%d", i%7, j)), []byte(fmt.Sprintf("v%d", i)))
+		}
+		ms.Commit()
+	}
+	return ms
+}
+
+// Close must stop IAVL's async pruning so no DB operation may run after the DB is closed.
+func TestStoreCloseStopsAsyncPruning(t *testing.T) {
+	for _, withCache := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interBlockCache=%t", withCache), func(t *testing.T) {
+			gdb, err := dbm.NewGoLevelDB("test", t.TempDir(), nil)
+			require.NoError(t, err)
+			db := &lateOpDB{DB: gdb}
+			ms := newStoreWithQueuedPrune(t, db, withCache)
+			require.NoError(t, ms.Close())
+			require.NoError(t, db.Close())
+			time.Sleep(200 * time.Millisecond)
+			require.Zero(t, db.late.Load(), "DB used after Close")
+		})
+	}
+}
+
+// Close must wait for a prune queued before a reload. The prune is held in its
+// first batch write until after Close is called, so it is still running then.
+func TestStoreCloseWaitsForPruneQueuedBeforeReload(t *testing.T) {
+	for _, withCache := range []bool{false, true} {
+		t.Run(fmt.Sprintf("interBlockCache=%t", withCache), func(t *testing.T) {
+			gdb, err := dbm.NewGoLevelDB("test", t.TempDir(), nil)
+			require.NoError(t, err)
+			db := &lateOpDB{DB: gdb, holdPrune: make(chan struct{}), pruneHeld: make(chan struct{})}
+			release := sync.OnceFunc(func() { close(db.holdPrune) })
+			t.Cleanup(release)
+			ms := newStoreWithQueuedPrune(t, db, withCache)
+
+			select {
+			case <-db.pruneHeld:
+			case <-time.After(10 * time.Second):
+				t.Fatal("the queued prune never wrote a batch")
+			}
+			require.NoError(t, ms.LoadLatestVersion())
+
+			closed := make(chan error, 1)
+			go func() { closed <- ms.Close() }()
+			select {
+			case err := <-closed:
+				t.Fatalf("Close returned (err=%v) while the prune was still running", err)
+			case <-time.After(time.Second):
+			}
+			release()
+			require.NoError(t, <-closed)
+			require.NoError(t, db.Close())
+		})
+	}
+}
+
+// Close must leave the caller's DB open, even with a StoreTypeDB store mounted,
+// whose PrefixDB would close the parent DB.
+func TestStoreCloseKeepsDBOpen(t *testing.T) {
+	db, err := dbm.NewGoLevelDB("test", t.TempDir(), nil)
+	require.NoError(t, err)
+	ms := newMultiStoreWithMounts(db, pruningtypes.NewPruningOptions(pruningtypes.PruningNothing))
+	ms.MountStoreWithDB(testStoreKey4, types.StoreTypeDB, nil)
+	require.NoError(t, ms.LoadLatestVersion())
+	ms.Commit()
+
+	require.NoError(t, ms.Close())
+	_, err = db.Get([]byte("k"))
+	require.NoError(t, err, "Close closed the caller's DB")
+	require.NoError(t, db.Close())
 }

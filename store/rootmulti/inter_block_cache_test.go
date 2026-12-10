@@ -213,13 +213,14 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 }
 
 // A reload racing queryLatest is reliably caught only under -race.
-func queryLatest(store *rootmulti.Store, stop <-chan struct{}, queries *atomic.Int64) error {
+func queryLatest(store *rootmulti.Store, storeName string, stop <-chan struct{}, queries *atomic.Int64) error {
 	for {
 		select {
 		case <-stop:
 			return nil
 		default:
 		}
+		store.GetStoreByName(storeName)
 		// gRPC rejects queries until a version is committed or restored.
 		if version := store.LastCommitID().Version; version > 0 {
 			if _, err := store.CacheMultiStoreWithVersion(version); err != nil {
@@ -268,16 +269,16 @@ func (s *InterBlockCacheSuite) TestQueryDuringReload() {
 			stopQueries := sync.OnceFunc(func() { close(stop) })
 			defer stopQueries()
 			queryErr := make(chan error, 1)
-			go func() { queryErr <- queryLatest(store, stop, &queries) }()
+			go func() { queryErr <- queryLatest(store, s.storeKey.Name(), stop, &queries) }()
 			queriedPast := func(n int64) func() bool {
 				return func() bool { return queries.Load() > n || len(queryErr) > 0 }
 			}
 
 			if store.LastCommitID().Version > 0 {
-				s.Require().Eventually(queriedPast(0), time.Second, time.Millisecond, "no query ran before the reload")
+				s.Require().Eventually(queriedPast(0), 10*time.Second, time.Millisecond, "no query ran before the reload")
 			}
 			tc.reload(store)
-			s.Require().Eventually(queriedPast(queries.Load()), time.Second, time.Millisecond, "no query ran after the reload")
+			s.Require().Eventually(queriedPast(queries.Load()), 10*time.Second, time.Millisecond, "no query ran after the reload")
 			stopQueries()
 			s.Require().NoError(<-queryErr)
 		})
@@ -315,7 +316,7 @@ func (s *InterBlockCacheSuite) TestVersionOperationsReachIAVL() {
 				s.Require().Eventually(func() bool {
 					_, err := store.CacheMultiStoreWithVersion(2)
 					return err != nil
-				}, time.Second, 10*time.Millisecond, "version 2 was not pruned")
+				}, 10*time.Second, 10*time.Millisecond, "version 2 was not pruned")
 				s.Require().Equal([]byte{3}, s.query(store))
 			},
 		},

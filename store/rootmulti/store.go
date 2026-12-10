@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -78,12 +79,13 @@ type Store struct {
 }
 
 // mountedStores is replaced, never changed, once published: gRPC queries and snapshots read it without the ABCI lock.
-// Publishes must not overlap, since Commit derives its view from the current one, nor a reader of the plain maps they write (removalMap, storesParams, keysByName).
+// Publishes must not run concurrently, since Commit derives its view from the current one.
 type mountedStores struct {
 	// CommitStore is a common interface to unify generic CommitKVStore of different value types
 	stores map[types.StoreKey]types.CommitStore
 	// unwrappedStores holds the same stores without the inter-block cache.
 	unwrappedStores map[types.StoreKey]types.CommitStore
+	keysByName      map[string]types.StoreKey
 }
 
 func (m *mountedStores) without(removed map[types.StoreKey]bool) *mountedStores {
@@ -96,7 +98,13 @@ func (m *mountedStores) without(removed map[types.StoreKey]bool) *mountedStores 
 		}
 		return kept
 	}
-	return &mountedStores{stores: keep(m.stores), unwrappedStores: keep(m.unwrappedStores)}
+	keysByName := make(map[string]types.StoreKey, len(m.keysByName))
+	for name, key := range m.keysByName {
+		if !removed[key] {
+			keysByName[name] = key
+		}
+	}
+	return &mountedStores{stores: keep(m.stores), unwrappedStores: keep(m.unwrappedStores), keysByName: keysByName}
 }
 
 var (
@@ -302,7 +310,7 @@ func (rs *Store) loadVersion(ver int64, upgrades *types.StoreUpgrades) error {
 	}
 
 	rs.lastCommitInfo.Store(cInfo)
-	mounted := &mountedStores{stores: newStores, unwrappedStores: newStores}
+	mounted := &mountedStores{stores: newStores, unwrappedStores: newStores, keysByName: maps.Clone(rs.keysByName)}
 	if rs.interBlockCache != nil {
 		mounted.stores = rs.resetAndWrapInterBlockCache(newStores)
 	}
@@ -762,12 +770,13 @@ func (rs *Store) PruneStores(pruningHeight int64) (err error) {
 // a Store. If the Store is wrapped in an inter-block cache, it will be unwrapped
 // prior to being returned. If the StoreKey does not exist, nil is returned.
 func (rs *Store) GetStoreByName(name string) types.Store {
-	key := rs.keysByName[name]
+	mounted := rs.mounted.Load()
+	key := mounted.keysByName[name]
 	if key == nil {
 		return nil
 	}
 
-	return rs.getCommitStore(key)
+	return mounted.unwrappedStores[key]
 }
 
 // Query calls substore.Query with the same `req` where `req.Path` is

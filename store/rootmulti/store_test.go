@@ -396,15 +396,19 @@ func TestCommitAndReloadPublishNewStores(t *testing.T) {
 				t.Helper()
 				published := store.mounted.Load()
 				stores, unwrapped := maps.Clone(published.stores), maps.Clone(published.unwrappedStores)
+				keysByName := maps.Clone(published.keysByName)
 				change()
 				require.NotSame(t, published, store.mounted.Load())
 				requireSameStores(t, stores, published.stores)
 				requireSameStores(t, unwrapped, published.unwrappedStores)
+				require.Equal(t, keysByName, published.keysByName)
 			}
 
 			requirePublishedUnchanged(func() { store.Commit() })
 			require.NotContains(t, store.mounted.Load().stores, testStoreKey3)
 			require.NotContains(t, store.mounted.Load().unwrappedStores, testStoreKey3)
+			require.NotContains(t, store.mounted.Load().keysByName, testStoreKey3.Name())
+			require.Nil(t, store.GetStoreByName(testStoreKey3.Name()))
 
 			requirePublishedUnchanged(func() { require.NoError(t, store.LoadLatestVersion()) })
 		})

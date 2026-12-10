@@ -126,8 +126,9 @@ func (s *E2ETestSuite) TestQueryBySig() {
 	resp, err := s.queryClient.BroadcastTx(context.Background(), &tx.BroadcastTxRequest{TxBytes: txbz, Mode: tx.BroadcastMode_BROADCAST_MODE_SYNC})
 	s.Require().NoError(err)
 	s.Require().NotEmpty(resp.TxResponse.TxHash)
+	s.Require().Equal(uint32(0), resp.TxResponse.Code, resp.TxResponse.RawLog)
 
-	s.Require().NoError(s.network.WaitForNextBlock())
+	s.Require().NoError(cli.CheckTxCode(s.network, s.network.Validators[0].ClientCtx, resp.TxResponse.TxHash, 0))
 
 	// get the signature out of the builder
 	sigs, err := txb.GetTx().GetSignaturesV2()

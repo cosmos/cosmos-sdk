@@ -22,6 +22,10 @@ Each entry must include the Github issue reference in the following format:
 
 ## [Unreleased]
 
+### Improvements
+
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump `google.golang.org/genproto/googleapis/api` from v0.0.0-20260706 to v0.0.0-20261208 and `google.golang.org/grpc` from v1.84.0 to v1.85.1.
+
 ## [v1.1.0](https://github.com/cosmos/cosmos-sdk/releases/tag/api/v1.1.0) - 2026-07-27
 
 ### Features

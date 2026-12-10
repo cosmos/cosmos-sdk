@@ -78,7 +78,7 @@ type Store struct {
 }
 
 // mountedStores is replaced, never changed, once published: gRPC queries and snapshots read it without the ABCI lock.
-// Publishers (Commit, loadVersion) still need the ABCI lock, since Commit derives the new view from the current one.
+// Publishers (Commit, loadVersion) must hold the ABCI lock: Commit derives the new view from the current one, and both also write plain maps.
 type mountedStores struct {
 	// CommitStore is a common interface to unify generic CommitKVStore of different value types
 	stores map[types.StoreKey]types.CommitStore

@@ -78,7 +78,7 @@ type Store struct {
 }
 
 // mountedStores is replaced, never changed, once published: gRPC queries and snapshots read it without the ABCI lock.
-// Publishes must not overlap each other, nor a reader of the maps they change in place (removalMap, storesParams, keysByName).
+// Publishes must not overlap, since Commit derives its view from the current one, nor a reader of the plain maps they write (removalMap, storesParams, keysByName).
 type mountedStores struct {
 	// CommitStore is a common interface to unify generic CommitKVStore of different value types
 	stores map[types.StoreKey]types.CommitStore

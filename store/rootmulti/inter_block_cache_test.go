@@ -212,7 +212,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 }
 
-// queryLatest catches a racing reload reliably only under -race.
+// A reload racing queryLatest is reliably caught only under -race.
 func queryLatest(store *rootmulti.Store, stop <-chan struct{}, queries *atomic.Int64) error {
 	for {
 		select {

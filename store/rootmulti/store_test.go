@@ -16,6 +16,7 @@ import (
 	"cosmossdk.io/errors"
 	"cosmossdk.io/log/v2"
 
+	"github.com/cosmos/cosmos-sdk/store/v2/cache"
 	"github.com/cosmos/cosmos-sdk/store/v2/cachemulti"
 	"github.com/cosmos/cosmos-sdk/store/v2/iavl"
 	sdkmaps "github.com/cosmos/cosmos-sdk/store/v2/internal/maps"
@@ -329,24 +330,8 @@ func TestMultistoreLoadWithUpgrade(t *testing.T) {
 	require.Equal(t, v2, rs2.Get(k2))
 
 	// store this migrated data, and load it again without migrations
-	store3Key := restore.keysByName["store3"]
-	mountedBeforeCommit := restore.mounted.Load()
 	migratedID := restore.Commit()
 	require.Equal(t, migratedID.Version, int64(2))
-
-	// gRPC queries range the stores off the ABCI lock, so Commit must replace the stores it read, not change them.
-	require.Contains(t, mountedBeforeCommit.stores, store3Key)
-	require.Contains(t, mountedBeforeCommit.unwrappedStores, store3Key)
-	require.NotContains(t, restore.mounted.Load().stores, store3Key)
-	require.NotContains(t, restore.mounted.Load().unwrappedStores, store3Key)
-
-	// Same for a reload: it must publish new stores, not refill the ones a query holds.
-	mountedBeforeLoad := restore.mounted.Load()
-	storesBeforeLoad, unwrappedBeforeLoad := maps.Clone(mountedBeforeLoad.stores), maps.Clone(mountedBeforeLoad.unwrappedStores)
-	require.NoError(t, restore.LoadLatestVersion())
-	require.NotSame(t, mountedBeforeLoad, restore.mounted.Load())
-	requireSameStores(t, storesBeforeLoad, mountedBeforeLoad.stores)
-	requireSameStores(t, unwrappedBeforeLoad, mountedBeforeLoad.unwrappedStores)
 
 	reload, _ := newMultiStoreWithModifiedMounts(db, pruningtypes.NewPruningOptions(pruningtypes.PruningNothing))
 	// unmount store3 since store3 was deleted
@@ -378,6 +363,52 @@ func TestMultistoreLoadWithUpgrade(t *testing.T) {
 	require.Equal(t, int64(2), ci.Version)
 	require.Equal(t, 3, len(ci.StoreInfos), ci.StoreInfos)
 	checkContains(t, ci.StoreInfos, []string{"store1", "restore2", "store4"})
+}
+
+func TestCommitAndReloadPublishNewStores(t *testing.T) {
+	testCases := []struct {
+		name            string
+		interBlockCache types.MultiStorePersistentCache
+		mountedType     types.CommitStore
+	}{
+		{name: "no inter-block cache", mountedType: &iavl.Store{}},
+		// The cache splits the published stores into two maps.
+		{
+			name:            "inter-block cache",
+			interBlockCache: cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize),
+			mountedType:     &cache.CommitKVStoreCache{},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newMultiStoreWithMounts(dbm.NewMemDB(), pruningtypes.NewPruningOptions(pruningtypes.PruningNothing))
+			if tc.interBlockCache != nil {
+				store.SetInterBlockCache(tc.interBlockCache)
+			}
+			require.NoError(t, store.LoadLatestVersion())
+			require.IsType(t, tc.mountedType, store.mounted.Load().stores[testStoreKey1])
+			store.Commit()
+			require.NoError(t, store.LoadLatestVersionAndUpgrade(&types.StoreUpgrades{Deleted: []string{testStoreKey3.Name()}}))
+
+			// gRPC queries read the published stores off the ABCI lock, so a change must publish new maps, not edit these.
+			requirePublishedUnchanged := func(change func()) {
+				t.Helper()
+				published := store.mounted.Load()
+				stores, unwrapped := maps.Clone(published.stores), maps.Clone(published.unwrappedStores)
+				change()
+				require.NotSame(t, published, store.mounted.Load())
+				requireSameStores(t, stores, published.stores)
+				requireSameStores(t, unwrapped, published.unwrappedStores)
+			}
+
+			requirePublishedUnchanged(func() { store.Commit() })
+			require.NotContains(t, store.mounted.Load().stores, testStoreKey3)
+			require.NotContains(t, store.mounted.Load().unwrappedStores, testStoreKey3)
+
+			requirePublishedUnchanged(func() { require.NoError(t, store.LoadLatestVersion()) })
+		})
+	}
 }
 
 func TestParsePath(t *testing.T) {

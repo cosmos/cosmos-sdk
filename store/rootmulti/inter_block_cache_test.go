@@ -212,7 +212,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 }
 
-// queryLatest branches the last committed version off the ABCI lock, as gRPC does, until stop closes; it catches a racing reload reliably only under -race.
+// queryLatest catches a racing reload reliably only under -race.
 func queryLatest(store *rootmulti.Store, stop <-chan struct{}, queries *atomic.Int64) error {
 	for {
 		select {

@@ -13,6 +13,7 @@ import (
 	"cosmossdk.io/log/v2"
 
 	"github.com/cosmos/cosmos-sdk/store/v2/cache"
+	"github.com/cosmos/cosmos-sdk/store/v2/iavl"
 	"github.com/cosmos/cosmos-sdk/store/v2/mem"
 	"github.com/cosmos/cosmos-sdk/store/v2/rootmulti"
 	"github.com/cosmos/cosmos-sdk/store/v2/snapshots"
@@ -206,6 +207,7 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 			if cached {
 				s.Require().IsType(&cache.CommitKVStoreCache{}, store.GetKVStore(s.storeKey))
 			}
+			s.Require().IsType(&iavl.Store{}, store.GetStore(s.storeKey))
 			s.Require().Equal(tc.expected, s.get(store))
 			s.Require().Equal(tc.queried, s.query(store))
 		})

@@ -46,21 +46,15 @@ func TestGetObjKVStore(t *testing.T) {
 	require.IsType(t, &transient.ObjStore{}, store2)
 }
 
-func TestGetCommitKVStore(t *testing.T) {
+func TestGetCommitStore(t *testing.T) {
 	var db dbm.DB = dbm.NewMemDB()
 	ms := newMultiStoreWithMounts(db, pruningtypes.NewPruningOptions(pruningtypes.PruningDefault))
 	err := ms.LoadLatestVersion()
 	require.Nil(t, err)
 
-	key := ms.keysByName["store1"]
-
-	store1 := ms.getCommitKVStore(key)
-	require.NotNil(t, store1)
-	require.IsType(t, &iavl.Store{}, store1)
-
-	store2 := ms.getCommitStore(key)
-	require.NotNil(t, store2)
-	require.IsType(t, &iavl.Store{}, store2)
+	store := ms.getCommitStore(ms.keysByName["store1"])
+	require.NotNil(t, store)
+	require.IsType(t, &iavl.Store{}, store)
 }
 
 func TestStoreMount(t *testing.T) {
@@ -830,7 +824,7 @@ func TestSetInitialVersion(t *testing.T) {
 	multi.Commit()
 	require.Equal(t, int64(5), multi.LastCommitID().Version)
 
-	ckvs := multi.getCommitKVStore(multi.keysByName["store1"])
+	ckvs := multi.getCommitStore(multi.keysByName["store1"])
 	iavlStore, ok := ckvs.(*iavl.Store)
 	require.True(t, ok)
 	require.True(t, iavlStore.VersionExists(5))

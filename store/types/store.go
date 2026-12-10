@@ -494,7 +494,8 @@ type MultiStorePersistentCache interface {
 	// cache.
 	GetStoreCache(key StoreKey, store CommitKVStore) CommitKVStore
 
-	// Return the underlying CommitKVStore for a StoreKey.
+	// Return the underlying CommitKVStore for a StoreKey. Kept for API
+	// compatibility; it may return nil after Reset, so a multistore must not rely on it.
 	Unwrap(key StoreKey) CommitKVStore
 
 	// Reset the entire set of internal caches. A later GetStoreCache must wrap

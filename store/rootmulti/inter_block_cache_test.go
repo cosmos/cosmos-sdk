@@ -211,6 +211,74 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 }
 
+// queryLatest branches the last committed version, as a gRPC query does off the ABCI lock, until stop is closed.
+func queryLatest(store *rootmulti.Store, stop <-chan struct{}, queries *atomic.Int64) error {
+	for {
+		select {
+		case <-stop:
+			return nil
+		default:
+		}
+		// gRPC rejects queries until a version is committed or restored.
+		if version := store.LastCommitID().Version; version > 0 {
+			if _, err := store.CacheMultiStoreWithVersion(version); err != nil {
+				return err
+			}
+			queries.Add(1)
+		}
+	}
+}
+
+func (s *InterBlockCacheSuite) TestQueryDuringReload() {
+	testCases := []struct {
+		name string
+		// malleate runs before queries start, as a node loads its stores before serving gRPC.
+		malleate func(store *rootmulti.Store)
+		// reload replaces or removes stores while queries run.
+		reload func(store *rootmulti.Store)
+	}{
+		{
+			name: "commit removes a store deleted by an upgrade",
+			malleate: func(store *rootmulti.Store) {
+				s.commit(store, 1)
+				upgrades := &types.StoreUpgrades{Deleted: []string{s.storeKey.Name()}}
+				s.Require().NoError(store.LoadLatestVersionAndUpgrade(upgrades))
+			},
+			reload: func(store *rootmulti.Store) { store.Commit() },
+		},
+		{
+			name:     "restore",
+			malleate: func(*rootmulti.Store) {},
+			reload: func(store *rootmulti.Store) {
+				source := s.newStore()
+				s.commit(source, 1)
+				s.restore(source, store)
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		s.runWithCaches(tc.name+"/", func(bool) {
+			store := s.newStore()
+			tc.malleate(store)
+
+			var queries atomic.Int64
+			stop := make(chan struct{})
+			queryErr := make(chan error, 1)
+			go func() { queryErr <- queryLatest(store, stop, &queries) }()
+
+			if store.LastCommitID().Version > 0 {
+				s.Require().Eventually(func() bool { return queries.Load() > 0 }, time.Second, time.Millisecond, "no query ran before the reload")
+			}
+			tc.reload(store)
+			after := queries.Load()
+			s.Require().Eventually(func() bool { return queries.Load() > after }, time.Second, time.Millisecond, "no query ran after the reload")
+			close(stop)
+			s.Require().NoError(<-queryErr)
+		})
+	}
+}
+
 func (s *InterBlockCacheSuite) TestOnlyIAVLStoresCached() {
 	s.runWithCaches("", func(bool) {
 		store := s.newStore()

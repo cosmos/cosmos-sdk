@@ -220,6 +220,7 @@ func queryLatest(store *rootmulti.Store, storeName string, stop <-chan struct{},
 			return nil
 		default:
 		}
+		// Stops at the name lookup: iavl.Store.Query still reads the live MutableTree during Commit.
 		store.GetStoreByName(storeName)
 		// gRPC rejects queries until a version is committed or restored.
 		if version := store.LastCommitID().Version; version > 0 {

@@ -408,7 +408,8 @@ func TestCommitAndReloadPublishNewStores(t *testing.T) {
 			require.NotContains(t, store.mounted.Load().stores, testStoreKey3)
 			require.NotContains(t, store.mounted.Load().unwrappedStores, testStoreKey3)
 			require.NotContains(t, store.mounted.Load().keysByName, testStoreKey3.Name())
-			require.Nil(t, store.GetStoreByName(testStoreKey3.Name()))
+			require.Contains(t, store.mounted.Load().stores, testStoreKey1)
+			require.NotNil(t, store.GetStoreByName(testStoreKey1.Name()))
 
 			requirePublishedUnchanged(func() { require.NoError(t, store.LoadLatestVersion()) })
 		})
@@ -988,9 +989,9 @@ func newMultiStoreWithModifiedMounts(db dbm.DB, pruningOpts pruningtypes.Pruning
 
 func unmountStore(rootStore *Store, storeKeyName string) {
 	sk := rootStore.keysByName[storeKeyName]
-	rootStore.mounted.Store(rootStore.mounted.Load().without(map[types.StoreKey]bool{sk: true}))
 	delete(rootStore.storesParams, sk)
 	delete(rootStore.keysByName, storeKeyName)
+	rootStore.mounted.Store(rootStore.mounted.Load().without(map[types.StoreKey]bool{sk: true}, rootStore.keysByName))
 }
 
 func checkStore(t *testing.T, store *Store, expect, got types.CommitID) {

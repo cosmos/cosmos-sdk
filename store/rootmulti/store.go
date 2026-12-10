@@ -67,6 +67,7 @@ type Store struct {
 	// The Prune command will automatically set this to true.
 	// This allows the prune command to wait for the pruning to finish before returning.
 	iavlSyncPruning bool
+	// storesParams, keysByName and removalMap are written by Commit and loads, so only the ABCI goroutine may read them.
 	storesParams    map[types.StoreKey]storeParams
 	mounted         atomic.Pointer[mountedStores]
 	keysByName      map[string]types.StoreKey
@@ -85,10 +86,12 @@ type mountedStores struct {
 	stores map[types.StoreKey]types.CommitStore
 	// unwrappedStores holds the same stores without the inter-block cache.
 	unwrappedStores map[types.StoreKey]types.CommitStore
-	keysByName      map[string]types.StoreKey
+	// keysByName is a copy of Store.keysByName taken at publish.
+	keysByName map[string]types.StoreKey
 }
 
-func (m *mountedStores) without(removed map[types.StoreKey]bool) *mountedStores {
+// without takes keysByName from the caller's registry, already updated for the removal.
+func (m *mountedStores) without(removed map[types.StoreKey]bool, keysByName map[string]types.StoreKey) *mountedStores {
 	keep := func(stores map[types.StoreKey]types.CommitStore) map[types.StoreKey]types.CommitStore {
 		kept := make(map[types.StoreKey]types.CommitStore, len(stores))
 		for key, store := range stores {
@@ -98,13 +101,7 @@ func (m *mountedStores) without(removed map[types.StoreKey]bool) *mountedStores 
 		}
 		return kept
 	}
-	keysByName := make(map[string]types.StoreKey, len(m.keysByName))
-	for name, key := range m.keysByName {
-		if !removed[key] {
-			keysByName[name] = key
-		}
-	}
-	return &mountedStores{stores: keep(m.stores), unwrappedStores: keep(m.unwrappedStores), keysByName: keysByName}
+	return &mountedStores{stores: keep(m.stores), unwrappedStores: keep(m.unwrappedStores), keysByName: maps.Clone(keysByName)}
 }
 
 var (
@@ -196,6 +193,7 @@ func (rs *Store) getCommitStore(key types.StoreKey) types.CommitStore {
 }
 
 // StoreKeysByName returns mapping storeNames -> StoreKeys
+// It returns the live mount registry, so call it only from the ABCI goroutine.
 func (rs *Store) StoreKeysByName() map[string]types.StoreKey {
 	return rs.keysByName
 }
@@ -525,7 +523,7 @@ func (rs *Store) Commit() types.CommitID {
 				delete(rs.keysByName, sk.Name())
 			}
 		}
-		rs.mounted.Store(mounted.without(rs.removalMap))
+		rs.mounted.Store(mounted.without(rs.removalMap, rs.keysByName))
 	}
 
 	// reset the removalMap

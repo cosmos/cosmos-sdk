@@ -163,6 +163,7 @@ func (rs *Store) MountStoreWithDB(key types.StoreKey, typ types.StoreType, db db
 	rs.keysByName[key.Name()] = key
 }
 
+// getCommitStore skips the inter-block cache.
 func (rs *Store) getCommitStore(key types.StoreKey) types.CommitStore {
 	return rs.unwrappedStores[key]
 }

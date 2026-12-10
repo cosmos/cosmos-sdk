@@ -4,6 +4,7 @@ import (
 	"io"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	dbm "github.com/cosmos/cosmos-db"
 	"github.com/stretchr/testify/suite"
@@ -220,6 +221,51 @@ func (s *InterBlockCacheSuite) TestOnlyIAVLStoresCached() {
 		store.Commit()
 		s.Require().Nil(store.GetKVStore(s.transientKey).Get(s.key))
 	})
+}
+
+func (s *InterBlockCacheSuite) TestVersionOperationsReachIAVL() {
+	testCases := []struct {
+		name     string
+		malleate func(store *rootmulti.Store)
+		verify   func(store *rootmulti.Store)
+	}{
+		{
+			name: "prune",
+			malleate: func(store *rootmulti.Store) {
+				s.commit(store, 1)
+				s.commit(store, 2)
+				s.commit(store, 3)
+				s.Require().NoError(store.PruneStores(2))
+			},
+			verify: func(store *rootmulti.Store) {
+				// IAVL deletes pruned versions asynchronously.
+				s.Require().Eventually(func() bool {
+					_, err := store.CacheMultiStoreWithVersion(2)
+					return err != nil
+				}, time.Second, 10*time.Millisecond, "version 2 was not pruned")
+				s.Require().Equal([]byte{3}, s.query(store))
+			},
+		},
+		{
+			name: "set initial version",
+			malleate: func(store *rootmulti.Store) {
+				s.Require().NoError(store.SetInitialVersion(5))
+				s.commit(store, 1)
+			},
+			verify: func(store *rootmulti.Store) {
+				s.Require().Equal(int64(5), store.LastCommitID().Version)
+				s.Require().Equal([]byte{1}, s.query(store))
+			},
+		},
+	}
+
+	for _, tc := range testCases {
+		s.runWithCaches(tc.name+"/", func(bool) {
+			store := s.newStore()
+			tc.malleate(store)
+			tc.verify(store)
+		})
+	}
 }
 
 func (s *InterBlockCacheSuite) TestCommittedDeletionUnmountsStore() {

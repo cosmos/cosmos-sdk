@@ -3,7 +3,7 @@
 ## Changelog
 
 * 30-09-2020: Initial Draft
-* 09-10-2026: Revised against the current codebase. Adds proof of possession for the new key, the ante handler rule, reverse-index state, rotation events, queries, client support, and the places that derive an address from a pubkey. Motivated by multisig membership changes and migration to ML-DSA-65.
+* 09-12-2026: Revised against the current codebase. Adds proof of possession for the new key, the ante handler rule, reverse-index state, rotation events, queries, client support, and the places that derive an address from a pubkey. Motivated by multisig membership changes and migration to ML-DSA-65.
 
 ## Status
 
@@ -32,7 +32,6 @@ Several properties of the current SDK shape this design:
 
 * **Move funds to a new account.** Doesn't work for bonded stake, vesting schedules, validator ownership or anything else keyed by address (see Context).
 * **Rekey without a proof of possession.** A typo or wrong key permanently locks the account, including staked funds and validator ownership, and an account can bind itself to a key someone else controls, which confuses attribution.
-* **Sign the proof as an [ADR-036](./adr-036-arbitrary-signature.md) message.** Wrapping the proto-encoded doc as base64 `data` in an amino-JSON `sign/MsgSignData` sign doc supports only `SIGN_MODE_LEGACY_AMINO_JSON`, shows signers an unreadable blob, and requires clients to reproduce two exact byte encodings. Signing the doc as a tx message avoids all three.
 * **Allow rekeying through authz, group or gov.** This would let a grantee or a module take over the granter's account (decision 4).
 
 ## Decision
@@ -240,22 +239,6 @@ Breaks the current assumed relationship between address and pubkey as H(pubkey) 
 
 * While the purpose of this is intended to allow the owner of an account to update to a new pubkey they own, this could technically also be used to transfer ownership of an account to a new owner.  For example, this could be used to sell a staked position without unbonding or an account that has vesting tokens.  However, the friction of this is very high as this would essentially have to be done as a very specific OTC trade. Furthermore, additional constraints could be added to prevent accounts with Vesting tokens to use this feature.
 * Will require that PubKeys for an account are included in the genesis exports.
-
-## Test Cases
-
-* A rekeyed account survives genesis export, validation and import, including zero-height export, with identical keys and index.
-* Two rotations of the same account in one block, in one tx or in two txs, each emit a `change_pubkey` event with the correct old and new keys.
-* An account with a nil stored pubkey that dispatches `MsgChangePubKey` as itself (as a contract or interchain account would) gets `ErrAccountNotRekeyable`, and the account is unchanged.
-* A rekeyed account is ordered as a single sender in the mempool.
-* A new key that is unsupported, has more than `TxSigLimit` subkeys, or has a threshold the proof can't meet is rejected and the account is unchanged.
-* `MsgChangePubKey` reached through authz `MsgExec`, a group proposal or a gov proposal is rejected.
-* A tx signed by the old key and submitted after the rotation fails with no state change. If it carries its pubkey, it fails `RecheckTx` too.
-* Simulating a tx for a rekeyed account that omits its pubkey succeeds and returns a gas estimate.
-* A proof made for account A on chain X is rejected for account B or chain Y.
-* Proofs signed in `SIGN_MODE_DIRECT` and in `SIGN_MODE_LEGACY_AMINO_JSON` through the client's raw sign-doc path are both accepted, including a multisig proof whose members use different modes. A mode whose handler can't build the sign bytes is rejected.
-* In the simulator, the `MsgChangePubKey` operation rotates accounts to secp256k1 or ML-DSA-65 keys, and later operations, including `x/gov` votes scheduled before the rotation, sign with the new key.
-* A PoA validator cannot use the same current key for operator authentication and consensus, whether it proposes that key during validator creation or rotation or changes its account key afterward.
-* Simulations treat two account addresses using the same current pubkey as distinct accounts.
 
 ## References
 

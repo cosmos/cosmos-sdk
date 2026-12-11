@@ -36,6 +36,10 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## UNRELEASED
 
+### Improvements
+
+* (deps) [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump `github.com/cockroachdb/errors` from v1.13.0 to v1.14.0 and `google.golang.org/grpc` from v1.84.0 to v1.85.1.
+
 ### Bug Fixes
 
 * (autocli) [#26735](https://github.com/cosmos/cosmos-sdk/pull/26735) Correctly encode `cosmos.Dec` fields supplied in positional JSON arguments.

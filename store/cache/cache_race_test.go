@@ -140,3 +140,58 @@ func TestCommitKVStoreCacheSetDuringReadThrough(t *testing.T) {
 	require.Equal(t, []byte("v2"), ckv.Get(key), "cache must not serve a value clobbered by a stale read-through")
 	require.Equal(t, []byte("v2"), underlying.Get(key))
 }
+
+func TestCommitKVStoreCacheDeleteDuringReadThrough(t *testing.T) {
+	db := wrapper.NewDBWrapper(dbm.NewMemDB())
+	tree := iavl.NewMutableTree(db, 100, false, log.NewNopLogger())
+
+	underlying := iavlstore.UnsafeNewStore(tree)
+	gated := newGatedStore(underlying)
+	ckv := cache.NewCommitKVStoreCache(gated, cache.DefaultCommitKVStoreCacheSize)
+
+	key := []byte("key")
+
+	underlying.Set(key, []byte("v1"))
+
+	read := make(chan []byte, 1)
+	gated.arm()
+
+	go func() {
+		read <- ckv.Get(key)
+	}()
+
+	<-gated.entered
+
+	deleteStarted := make(chan struct{})
+	deleted := make(chan struct{})
+	go func() {
+		close(deleteStarted)
+		ckv.Delete(key)
+		close(deleted)
+	}()
+	<-deleteStarted
+
+	select {
+	case <-deleted:
+		t.Fatal("Delete completed while a read-through was in flight: cache is not serialized against concurrent writers")
+	case <-time.After(park):
+	}
+
+	close(gated.released)
+
+	select {
+	case v := <-read:
+		require.Equal(t, []byte("v1"), v, "reader should observe the value committed before it started")
+	case <-time.After(settle):
+		t.Fatal("reader did not return after the gate was released")
+	}
+
+	select {
+	case <-deleted:
+	case <-time.After(settle):
+		t.Fatal("writer did not return after the read-through completed")
+	}
+
+	require.Nil(t, ckv.Get(key), "cache must not serve a key deleted by a concurrent writer")
+	require.Nil(t, underlying.Get(key))
+}

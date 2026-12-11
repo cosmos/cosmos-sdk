@@ -144,7 +144,16 @@ func TestDeductFees(t *testing.T) {
 	require.Nil(t, err, "Tx errored after account has been set with sufficient funds")
 }
 
+// restoreFeeRecipientModule resets the package-level fee recipient after the
+// test so that WithFeeRecipientModule calls do not leak into other tests.
+func restoreFeeRecipientModule(t *testing.T) {
+	t.Helper()
+	orig := ante.FeeRecipientModule
+	t.Cleanup(func() { ante.FeeRecipientModule = orig })
+}
+
 func TestDeductFees_WithFeeRecipientModule(t *testing.T) {
+	restoreFeeRecipientModule(t)
 	tests := []struct {
 		name            string
 		recipientModule string
@@ -200,6 +209,7 @@ func TestDeductFees_WithFeeRecipientModule(t *testing.T) {
 // A decorator configured with a custom fee recipient must keep using it even
 // when another DeductFeeDecorator is constructed afterwards.
 func TestDeductFees_RecipientNotClobberedByLaterDecorator(t *testing.T) {
+	restoreFeeRecipientModule(t)
 	s := SetupTestSuite(t, false)
 	s.txBuilder = s.clientCtx.TxConfig.NewTxBuilder()
 	accs := s.CreateTestAccounts(1)
@@ -213,8 +223,10 @@ func TestDeductFees_RecipientNotClobberedByLaterDecorator(t *testing.T) {
 	require.NoError(t, err)
 
 	custom := ante.NewDeductFeeDecorator(s.accountKeeper, s.bankKeeper, nil, nil).WithFeeRecipientModule("mint")
-	// e.g. a second ante chain built by the app
-	_ = ante.NewDeductFeeDecorator(s.accountKeeper, s.bankKeeper, nil, nil)
+	// e.g. a second ante chain built by the app, redirected somewhere else so
+	// the package-level recipient no longer points at "mint".
+	_ = ante.NewDeductFeeDecorator(s.accountKeeper, s.bankKeeper, nil, nil).WithFeeRecipientModule("distribution")
+	require.Equal(t, "distribution", ante.FeeRecipientModule)
 
 	s.bankKeeper.EXPECT().SendCoinsFromAccountToModule(gomock.Any(), accs[0].acc.GetAddress(), "mint", feeAmount).Return(nil)
 
@@ -223,6 +235,7 @@ func TestDeductFees_RecipientNotClobberedByLaterDecorator(t *testing.T) {
 }
 
 func TestFeeRecipients(t *testing.T) {
+	restoreFeeRecipientModule(t)
 	s := SetupTestSuite(t, false)
 	newDfd := func() ante.DeductFeeDecorator {
 		return ante.NewDeductFeeDecorator(s.accountKeeper, s.bankKeeper, nil, nil)

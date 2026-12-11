@@ -66,8 +66,13 @@ func getKeyNameForAddress(t *testing.T, cli *systemtests.CLIWrapper, addr string
 // requireTxFailed checks that a transaction failed, either via non-zero code or error in response
 func requireTxFailed(t *testing.T, rsp string) {
 	t.Helper()
-	code := gjson.Get(rsp, "code").Int()
-	rawLog := gjson.Get(rsp, "raw_log").String()
+	// With --gas=auto the output starts with a "gas estimate" line before the JSON.
+	jsonRsp := rsp
+	if i := strings.IndexByte(rsp, '{'); i > 0 {
+		jsonRsp = rsp[i:]
+	}
+	code := gjson.Get(jsonRsp, "code").Int()
+	rawLog := gjson.Get(jsonRsp, "raw_log").String()
 	// Transaction failed if code is non-zero OR response contains error indicators
 	failed := code != 0 ||
 		strings.Contains(rawLog, "error") ||

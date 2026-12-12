@@ -1,6 +1,7 @@
 package iavl
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 
@@ -297,10 +298,11 @@ func getHeight(tree Tree, req *types.RequestQuery) int64 {
 // if you care to have the latest data to see a tx results, you must
 // explicitly set the height you want to see
 //
-// It reads the immutable tree saved at the response height, never the working
-// tree, which holds uncommitted writes and is mutated by Commit. On iavl v1.2.9 a
-// read at the latest height can still see the next version's fast nodes while
-// SaveVersion runs (cosmos/iavl#1171).
+// Keys are read from the immutable tree saved at the response height, not the
+// working tree, which holds uncommitted writes. Height 0 still resolves through
+// the working tree's version. A read of the latest version can see the next
+// version during SaveVersion (cosmos/iavl#1171), and a Set can race any saved
+// version read (cosmos/iavl#1176).
 func (st *Store) Query(req *types.RequestQuery) (res *types.ResponseQuery, err error) {
 	if len(req.Data) == 0 {
 		return &types.ResponseQuery{}, errorsmod.Wrap(types.ErrTxDecode, "query cannot be zero length")
@@ -356,7 +358,7 @@ func marshalSubspace(tree *iavl.ImmutableTree, subspace []byte) []byte {
 		panic(err)
 	}
 	for ; iterator.Valid(); iterator.Next() {
-		pairs.Pairs = append(pairs.Pairs, kv.Pair{Key: iterator.Key(), Value: iterator.Value()})
+		pairs.Pairs = append(pairs.Pairs, kv.Pair{Key: bytes.Clone(iterator.Key()), Value: bytes.Clone(iterator.Value())})
 	}
 	if err := iterator.Close(); err != nil {
 		panic(fmt.Errorf("failed to close iterator: %w", err))

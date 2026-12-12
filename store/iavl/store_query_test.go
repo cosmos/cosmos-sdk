@@ -348,6 +348,35 @@ func (s *QueryTestSuite) TestQueryPinnedVersion() {
 	})
 }
 
+func (s *QueryTestSuite) TestQueryPrunedVersion() {
+	// LoadStore prunes in the background; prune in the call so the version is gone when it returns.
+	store, err := LoadStoreWithOpts(s.db, log.NewNopLogger(), types.NewKVStoreKey("test"), types.CommitID{Version: latestVersion}, 0, cacheSize, s.disableFastNode, iavl.AsyncPruningOption(false))
+	s.Require().NoError(err)
+	s.store = store.(*Store)
+	s.Require().NoError(s.store.DeleteVersionsTo(emptyVersion))
+
+	s.runQueries([]queryTestCase{
+		{
+			name:      "key",
+			req:       types.RequestQuery{Path: "/key", Data: []byte("key1"), Height: emptyVersion},
+			expHeight: emptyVersion,
+			expLog:    iavl.ErrVersionDoesNotExist.Error(),
+		},
+		{
+			name:      "subspace",
+			req:       types.RequestQuery{Path: "/subspace", Data: []byte("key"), Height: emptyVersion},
+			expHeight: emptyVersion,
+			expLog:    iavl.ErrVersionDoesNotExist.Error(),
+		},
+		{
+			name:      "key at a kept version",
+			req:       types.RequestQuery{Path: "/key", Data: []byte("key2"), Height: firstVersion},
+			expHeight: firstVersion,
+			expValue:  []byte("first"),
+		},
+	})
+}
+
 func (s *QueryTestSuite) TestQueryReadError() {
 	db := &failingDB{DB: dbm.NewMemDB()}
 	s.store = s.loadStore(db, 0)

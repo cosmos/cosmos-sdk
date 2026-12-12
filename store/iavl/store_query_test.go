@@ -30,7 +30,6 @@ type QueryTestSuite struct {
 
 	db    dbm.DB
 	store *Store
-	// roots maps each saved version to its root hash.
 	roots map[int64][]byte
 }
 

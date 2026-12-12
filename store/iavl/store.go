@@ -296,81 +296,77 @@ func getHeight(tree Tree, req *types.RequestQuery) int64 {
 // If latest-1 is not present, use latest (which must be present)
 // if you care to have the latest data to see a tx results, you must
 // explicitly set the height you want to see
+//
+// It reads the immutable tree saved at the response height, never the working
+// tree, which holds uncommitted writes and is mutated by Commit. On iavl v1.2.9 a
+// read at the latest height can still see the next version's fast nodes while
+// SaveVersion runs (cosmos/iavl#1171).
 func (st *Store) Query(req *types.RequestQuery) (res *types.ResponseQuery, err error) {
 	if len(req.Data) == 0 {
 		return &types.ResponseQuery{}, errorsmod.Wrap(types.ErrTxDecode, "query cannot be zero length")
 	}
-
-	tree := st.tree
+	if req.Path != "/key" && req.Path != "/subspace" {
+		return &types.ResponseQuery{}, errorsmod.Wrapf(types.ErrUnknownRequest, "unexpected query path: %v", req.Path)
+	}
 
 	// store the height we chose in the response, with 0 being changed to the
 	// latest height
 	res = &types.ResponseQuery{
-		Height: getHeight(tree, req),
+		Key:    req.Data,
+		Height: getHeight(st.tree, req),
 	}
 
-	switch req.Path {
-	case "/key": // get by key
-		key := req.Data // data holds the key bytes
-
-		res.Key = key
-		if !st.VersionExists(res.Height) {
-			res.Log = iavl.ErrVersionDoesNotExist.Error()
-			break
-		}
-
-		value, err := tree.GetVersioned(key, res.Height)
-		if err != nil {
-			panic(err)
-		}
-		res.Value = value
-
-		if !req.Prove {
-			break
-		}
-
-		// Continue to prove existence/absence of value
-		// Must convert store.Tree to iavl.MutableTree with given version to use in CreateProof
-		iTree, err := tree.GetImmutable(res.Height)
-		if err != nil {
-			// sanity check: If value for given version was retrieved, immutable tree must also be retrievable
-			panic(fmt.Sprintf("version exists in store but could not retrieve corresponding versioned tree in store, %s", err.Error()))
-		}
-		mtree := &iavl.MutableTree{
-			ImmutableTree: iTree,
-		}
-
-		// get proof from tree and convert to merkle.Proof before adding to result
-		res.ProofOps = getProofFromTree(mtree, req.Data, res.Value != nil)
-
-	case "/subspace":
-		pairs := kv.Pairs{
-			Pairs: make([]kv.Pair, 0),
-		}
-
-		subspace := req.Data
-		res.Key = subspace
-
-		iterator := types.KVStorePrefixIterator(st, subspace)
-		for ; iterator.Valid(); iterator.Next() {
-			pairs.Pairs = append(pairs.Pairs, kv.Pair{Key: iterator.Key(), Value: iterator.Value()})
-		}
-		if err := iterator.Close(); err != nil {
-			panic(fmt.Errorf("failed to close iterator: %w", err))
-		}
-
-		bz, err := pairs.Marshal()
-		if err != nil {
-			panic(fmt.Errorf("failed to marshal KV pairs: %w", err))
-		}
-
-		res.Value = bz
-
-	default:
-		return &types.ResponseQuery{}, errorsmod.Wrapf(types.ErrUnknownRequest, "unexpected query path: %v", req.Path)
+	if !st.VersionExists(res.Height) {
+		res.Log = iavl.ErrVersionDoesNotExist.Error()
+		return res, nil
+	}
+	iTree, err := st.tree.GetImmutable(res.Height)
+	if errors.Is(err, iavl.ErrVersionDoesNotExist) {
+		// Pruning can remove the version after the check above, and an unsaved store passes it for version 0 with no tree.
+		res.Log = err.Error()
+		return res, nil
+	}
+	if err != nil {
+		return &types.ResponseQuery{}, err
 	}
 
-	return res, err
+	if req.Path == "/subspace" {
+		res.Value = marshalSubspace(iTree, req.Data)
+		return res, nil
+	}
+
+	res.Value, err = iTree.Get(req.Data)
+	if err != nil {
+		panic(err)
+	}
+	if req.Prove {
+		res.ProofOps = getProofFromTree(iTree, req.Data, res.Value != nil)
+	}
+
+	return res, nil
+}
+
+func marshalSubspace(tree *iavl.ImmutableTree, subspace []byte) []byte {
+	pairs := kv.Pairs{
+		Pairs: make([]kv.Pair, 0),
+	}
+
+	iterator, err := tree.Iterator(subspace, types.PrefixEndBytes(subspace), true)
+	if err != nil {
+		panic(err)
+	}
+	for ; iterator.Valid(); iterator.Next() {
+		pairs.Pairs = append(pairs.Pairs, kv.Pair{Key: iterator.Key(), Value: iterator.Value()})
+	}
+	if err := iterator.Close(); err != nil {
+		panic(fmt.Errorf("failed to close iterator: %w", err))
+	}
+
+	bz, err := pairs.Marshal()
+	if err != nil {
+		panic(fmt.Errorf("failed to marshal KV pairs: %w", err))
+	}
+	return bz
 }
 
 // TraverseStateChanges traverses the state changes between two versions and calls the given function.
@@ -378,10 +374,10 @@ func (st *Store) TraverseStateChanges(startVersion, endVersion int64, fn func(ve
 	return st.tree.TraverseStateChanges(startVersion, endVersion, fn)
 }
 
-// Takes a MutableTree, a key, and a flag for creating existence or absence proof and returns the
+// Takes an ImmutableTree, a key, and a flag for creating existence or absence proof and returns the
 // appropriate merkle.Proof. Since this must be called after querying for the value, this function should never error
 // Thus, it will panic on error rather than returning it
-func getProofFromTree(tree *iavl.MutableTree, key []byte, exists bool) *cmtprotocrypto.ProofOps {
+func getProofFromTree(tree *iavl.ImmutableTree, key []byte, exists bool) *cmtprotocrypto.ProofOps {
 	var (
 		commitmentProof *ics23.CommitmentProof
 		err             error

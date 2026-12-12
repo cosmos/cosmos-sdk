@@ -44,6 +44,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### State Machine Breaking
 
+* (x/auth/vesting) [#26987](https://github.com/cosmos/cosmos-sdk/pull/26987) Check for int64 overflow after each period length in `PeriodicVestingAccount.Validate`, so period lengths that wrap past the start time (e.g. `[MaxInt64, MaxInt64, 3]`) are rejected instead of producing an account that fully vests right after it starts. `MsgCreatePeriodicVestingAccount` txs with such periods now fail.
 * (enterprise/poa) [#26875](https://github.com/cosmos/cosmos-sdk/pull/26875) Truncate per-validator fee shares so a checkpoint never allocates more than the module balance, and add a v2 → v3 store migration that trims any excess already allocated. Previously, rounding could push allocated fees above the balance and make every fee checkpoint (validator create/update, key rotation, fee withdrawal) panic until a fee in that denom arrived. Allocated fees exceeding the balance now return `ErrInvalidAllocatedFees` instead of panicking. `InitGenesis` now checks imported allocated fees against the module balance, so bank genesis must run before poa: an excess of at most 1e-18 per exported validator per denom (v1.x rounding dust) is trimmed, and anything larger fails with `ErrInvalidAllocatedFees`.
 * (x/feegrant) [#26944](https://github.com/cosmos/cosmos-sdk/pull/26944) Add a v2 → v3 store migration that rewrites fee allowance expiry queue entries stored with an empty value to an encoded `true`, and write an encoded `true` in the v1 → v2 migration. The standalone `cosmossdk.io/x/feegrant` module and the v1 → v2 migration wrote empty values, which the keeper cannot decode, so `RemoveExpiredAllowances` returned an error from the `EndBlocker` once such an entry expired.
 
@@ -60,10 +61,13 @@ Ref: https://keepachangelog.com/en/1.0.0/
 * (blockstm) [#26779](https://github.com/cosmos/cosmos-sdk/pull/26779) perf(blockstm): memoize merge iterator source.
 * (deps) [#26850](https://github.com/cosmos/cosmos-sdk/pull/26850) Bump google.golang.org/grpc to v1.84.0 in all modules except `api` and `depinject`.
 * (deps) [#26967](https://github.com/cosmos/cosmos-sdk/pull/26967) Bump cosmos/iavl to v1.2.9, which validates malformed snapshot input during import.
+* (deps) [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Roll up dependency updates across all modules: bump `google.golang.org/grpc` from v1.84.0/v1.85.0 to v1.85.1, `go.opentelemetry.io/otel` from v1.47.0 to v1.48.0 (contrib instrumentation from v0.72.0 to v0.73.0, `otelconf` from v0.27.0 to v0.28.0), `golang.org/x/crypto` from v0.59.0 to v0.61.0, `google.golang.org/protobuf` from v1.36.11 to v1.36.12, `github.com/pion/dtls/v3` from v3.1.4 to v3.1.14, `github.com/spf13/pflag` from v1.0.10 to v1.1.0, `github.com/prometheus/common` from v0.73.1 to v0.74.0, `github.com/bits-and-blooms/bitset` from v1.29.0 to v1.30.0, `go.yaml.in/yaml/v3` from v3.0.5 to v3.0.6, `github.com/cockroachdb/errors` from v1.13.0 to v1.14.0, `github.com/bytedance/sonic` from v1.15.5 to v1.16.0, `github.com/99designs/keyring` from v1.2.1 to v1.2.2, `github.com/RoaringBitmap/roaring/v2` from v2.30.0 to v2.33.3, `github.com/magiconair/properties` from v1.18.12 to v1.19.0, `github.com/shirou/gopsutil/v4` from v4.26.10 to v4.26.11, and `github.com/cosmos/cosmos-sdk` in `tools/cosmovisor` from v0.55.0 to v0.55.2.
 
 
 ### Bug Fixes
 
+* (testutil/network) [#27054](https://github.com/cosmos/cosmos-sdk/pull/27054) Retry test network startup with fresh ports when a listen address is taken, and release the package lock and stop the started validators when `New` fails.
+* (x/auth) [GHSA-m5cv-cwvp-25hg](https://github.com/cosmos/cosmos-sdk/security/advisories/GHSA-m5cv-cwvp-25hg) Reject transactions during `CheckTx` and `ReCheckTx` whose `timeout_height` or `timeout_timestamp` equals the last committed block height or time, preventing expired transactions from filling subsequent blocks without paying fees.
 * (baseapp) [#26994](https://github.com/cosmos/cosmos-sdk/pull/26994) Respect `--trace` for panics in gRPC queries: the returned error now carries the panic's stack trace, as ABCI queries already do.
 * (x/feegrant) [#26990](https://github.com/cosmos/cosmos-sdk/pull/26990) Build the collections schema in `NewKeeper`, so `Keeper.Schema` lists the `allowances` and `allowances_queue` collections. It was left empty.
 * (errors) [#26948](https://github.com/cosmos/cosmos-sdk/pull/26948) Preserve gRPC status codes through standard Go error wrappers and joined errors inside an SDK-wrapped error.
@@ -78,6 +82,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 * (x/auth/tx) [#26815](https://github.com/cosmos/cosmos-sdk/pull/26815) `GetSigningTxData` now converts the nested `ModeInfos` of a multisig `ModeInfo`; previously the converted entries were discarded and the slice was left as nil placeholders.
 * (keys) [#26833](https://github.com/cosmos/cosmos-sdk/pull/26833) Strip leading and trailing whitespace when reading a mnemonic from a source file.
 * (x/auth/tx) [#26955](https://github.com/cosmos/cosmos-sdk/pull/26955) `GetBlockWithTxs` now uses the default limit when `pagination.limit` is 0; a request that set only `offset` or `count_total` returned no txs. Reverse pagination now walks back from the last tx and includes the first one, with `offset` counted from the end like other paginated queries.
+* (client/debug) [#26957](https://github.com/cosmos/cosmos-sdk/pull/26957) `debug raw-bytes` now accepts byte values above 127, such as the `[10 21 13 255]` in its own help text; each value was parsed as a signed 8-bit integer.
 
 ### Deprecated
 

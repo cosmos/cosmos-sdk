@@ -99,6 +99,52 @@ func (db *failingDB) Get(key []byte) ([]byte, error) {
 	return db.DB.Get(key)
 }
 
+type reusingDB struct {
+	dbm.DB
+}
+
+func (db *reusingDB) Iterator(start, end []byte) (dbm.Iterator, error) {
+	it, err := db.DB.Iterator(start, end)
+	if err != nil {
+		return nil, err
+	}
+	return &reusingIterator{Iterator: it}, nil
+}
+
+func (db *reusingDB) ReverseIterator(start, end []byte) (dbm.Iterator, error) {
+	it, err := db.DB.ReverseIterator(start, end)
+	if err != nil {
+		return nil, err
+	}
+	return &reusingIterator{Iterator: it}, nil
+}
+
+// reusingIterator hands out one key and one value buffer and scribbles over them on Next, as disk-backed iterators may.
+type reusingIterator struct {
+	dbm.Iterator
+
+	key, value []byte
+}
+
+func (it *reusingIterator) Key() []byte {
+	it.key = append(it.key[:0], it.Iterator.Key()...)
+	return it.key
+}
+
+func (it *reusingIterator) Value() []byte {
+	it.value = append(it.value[:0], it.Iterator.Value()...)
+	return it.value
+}
+
+func (it *reusingIterator) Next() {
+	for _, buf := range [][]byte{it.key, it.value} {
+		for i := range buf {
+			buf[i] = 'X'
+		}
+	}
+	it.Iterator.Next()
+}
+
 type queryTestCase struct {
 	name      string
 	req       types.RequestQuery
@@ -373,6 +419,25 @@ func (s *QueryTestSuite) TestQueryPrunedVersion() {
 			req:       types.RequestQuery{Path: "/key", Data: []byte("key2"), Height: firstVersion},
 			expHeight: firstVersion,
 			expValue:  []byte("first"),
+		},
+	})
+}
+
+func (s *QueryTestSuite) TestQuerySubspaceFromReusedBuffers() {
+	if s.disableFastNode {
+		s.T().Skip("only the fast index iterates the DB directly")
+	}
+	s.store = s.loadStore(&reusingDB{DB: dbm.NewMemDB()}, 0)
+	s.store.Set([]byte("key1"), []byte("first"))
+	s.store.Set([]byte("key2"), []byte("second"))
+	version := s.commit()
+
+	s.runQueries([]queryTestCase{
+		{
+			name:      "subspace at the latest version",
+			req:       types.RequestQuery{Path: "/subspace", Data: []byte("key"), Height: version},
+			expHeight: version,
+			expValue:  s.pairs("key1", "first", "key2", "second"),
 		},
 	})
 }

@@ -28,7 +28,6 @@ type (
 		WorkingHash() []byte
 		VersionExists(version int64) bool
 		DeleteVersionsTo(version int64) error
-		GetVersioned(key []byte, version int64) ([]byte, error)
 		GetImmutable(version int64) (*iavl.ImmutableTree, error)
 		SetInitialVersion(version uint64)
 		Iterator(start, end []byte, ascending bool) (idb.Iterator, error)
@@ -67,14 +66,6 @@ func (it *immutableTree) SetInitialVersion(_ uint64) {
 
 func (it *immutableTree) VersionExists(version int64) bool {
 	return it.Version() == version
-}
-
-func (it *immutableTree) GetVersioned(key []byte, version int64) ([]byte, error) {
-	if it.Version() != version {
-		return nil, fmt.Errorf("version mismatch on immutable IAVL tree; got: %d, expected: %d", version, it.Version())
-	}
-
-	return it.Get(key)
 }
 
 func (it *immutableTree) GetImmutable(version int64) (*iavl.ImmutableTree, error) {

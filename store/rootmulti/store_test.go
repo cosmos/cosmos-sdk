@@ -3,6 +3,7 @@ package rootmulti
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"math/rand"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"cosmossdk.io/errors"
 	"cosmossdk.io/log/v2"
 
+	"github.com/cosmos/cosmos-sdk/store/v2/cache"
 	"github.com/cosmos/cosmos-sdk/store/v2/cachemulti"
 	"github.com/cosmos/cosmos-sdk/store/v2/iavl"
 	sdkmaps "github.com/cosmos/cosmos-sdk/store/v2/internal/maps"
@@ -46,21 +48,15 @@ func TestGetObjKVStore(t *testing.T) {
 	require.IsType(t, &transient.ObjStore{}, store2)
 }
 
-func TestGetCommitKVStore(t *testing.T) {
+func TestGetCommitStore(t *testing.T) {
 	var db dbm.DB = dbm.NewMemDB()
 	ms := newMultiStoreWithMounts(db, pruningtypes.NewPruningOptions(pruningtypes.PruningDefault))
 	err := ms.LoadLatestVersion()
 	require.Nil(t, err)
 
-	key := ms.keysByName["store1"]
-
-	store1 := ms.getCommitKVStore(key)
-	require.NotNil(t, store1)
-	require.IsType(t, &iavl.Store{}, store1)
-
-	store2 := ms.getCommitStore(key)
-	require.NotNil(t, store2)
-	require.IsType(t, &iavl.Store{}, store2)
+	store := ms.getCommitStore(ms.keysByName["store1"])
+	require.NotNil(t, store)
+	require.IsType(t, &iavl.Store{}, store)
 }
 
 func TestStoreMount(t *testing.T) {
@@ -367,6 +363,61 @@ func TestMultistoreLoadWithUpgrade(t *testing.T) {
 	require.Equal(t, int64(2), ci.Version)
 	require.Equal(t, 3, len(ci.StoreInfos), ci.StoreInfos)
 	checkContains(t, ci.StoreInfos, []string{"store1", "restore2", "store4"})
+}
+
+func TestCommitAndReloadPublishNewStores(t *testing.T) {
+	testCases := []struct {
+		name            string
+		interBlockCache types.MultiStorePersistentCache
+		mountedType     types.CommitStore
+	}{
+		{name: "no inter-block cache", mountedType: &iavl.Store{}},
+		// The cache splits the published stores into two maps.
+		{
+			name:            "inter-block cache",
+			interBlockCache: cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize),
+			mountedType:     &cache.CommitKVStoreCache{},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newMultiStoreWithMounts(dbm.NewMemDB(), pruningtypes.NewPruningOptions(pruningtypes.PruningNothing))
+			if tc.interBlockCache != nil {
+				store.SetInterBlockCache(tc.interBlockCache)
+			}
+			require.NoError(t, store.LoadLatestVersion())
+			require.IsType(t, tc.mountedType, store.mounted.Load().stores[testStoreKey1])
+			store.Commit()
+			require.NoError(t, store.LoadLatestVersionAndUpgrade(&types.StoreUpgrades{Deleted: []string{testStoreKey3.Name()}}))
+
+			// gRPC queries read the published stores off the ABCI lock, so a change must publish new maps, not edit these.
+			requirePublishedUnchanged := func(change func()) {
+				t.Helper()
+				published := store.mounted.Load()
+				stores, unwrapped := maps.Clone(published.stores), maps.Clone(published.unwrappedStores)
+				keysByName := maps.Clone(published.keysByName)
+				change()
+				require.NotSame(t, published, store.mounted.Load())
+				requireSameStores(t, stores, published.stores)
+				requireSameStores(t, unwrapped, published.unwrappedStores)
+				require.Equal(t, keysByName, published.keysByName)
+			}
+
+			requirePublishedUnchanged(func() { store.Commit() })
+			require.NotContains(t, store.mounted.Load().stores, testStoreKey3)
+			require.NotContains(t, store.mounted.Load().unwrappedStores, testStoreKey3)
+			require.Equal(t, store.keysByName, store.mounted.Load().keysByName)
+			require.NotContains(t, store.keysByName, testStoreKey3.Name())
+			require.Contains(t, store.mounted.Load().stores, testStoreKey1)
+			require.NotNil(t, store.GetStoreByName(testStoreKey1.Name()))
+
+			requirePublishedUnchanged(func() {
+				store.MountStoreWithDB(types.NewTransientStoreKey("late"), types.StoreTypeTransient, nil)
+				require.NoError(t, store.LoadLatestVersion())
+			})
+		})
+	}
 }
 
 func TestParsePath(t *testing.T) {
@@ -830,7 +881,7 @@ func TestSetInitialVersion(t *testing.T) {
 	multi.Commit()
 	require.Equal(t, int64(5), multi.LastCommitID().Version)
 
-	ckvs := multi.getCommitKVStore(multi.keysByName["store1"])
+	ckvs := multi.getCommitStore(multi.keysByName["store1"])
 	iavlStore, ok := ckvs.(*iavl.Store)
 	require.True(t, ok)
 	require.True(t, iavlStore.VersionExists(5))
@@ -942,15 +993,23 @@ func newMultiStoreWithModifiedMounts(db dbm.DB, pruningOpts pruningtypes.Pruning
 
 func unmountStore(rootStore *Store, storeKeyName string) {
 	sk := rootStore.keysByName[storeKeyName]
-	delete(rootStore.stores, sk)
 	delete(rootStore.storesParams, sk)
 	delete(rootStore.keysByName, storeKeyName)
+	rootStore.publish(rootStore.mounted.Load().without(map[types.StoreKey]bool{sk: true}))
 }
 
 func checkStore(t *testing.T, store *Store, expect, got types.CommitID) {
 	t.Helper()
 	require.Equal(t, expect, got)
 	require.Equal(t, expect, store.LastCommitID())
+}
+
+func requireSameStores(t *testing.T, expected, actual map[types.StoreKey]types.CommitStore) {
+	t.Helper()
+	require.Len(t, actual, len(expected))
+	for key, store := range expected {
+		require.Same(t, store, actual[key], key.Name())
+	}
 }
 
 func checkContains(tb testing.TB, info []types.StoreInfo, wanted []string) {
@@ -974,7 +1033,7 @@ func checkHas(tb testing.TB, info []types.StoreInfo, want string) {
 func getExpectedCommitID(store *Store, ver int64) types.CommitID {
 	return types.CommitID{
 		Version: ver,
-		Hash:    hashStores(store.stores),
+		Hash:    hashStores(store.mounted.Load().stores),
 	}
 }
 

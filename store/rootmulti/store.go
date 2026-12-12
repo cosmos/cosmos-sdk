@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"sort"
 	"strings"
@@ -66,9 +67,9 @@ type Store struct {
 	// The Prune command will automatically set this to true.
 	// This allows the prune command to wait for the pruning to finish before returning.
 	iavlSyncPruning bool
+	// storesParams, keysByName and removalMap are plain maps written by mounts, loads and Commit: read them only under the ABCI lock, or where none can run (setup, snapshot restore).
 	storesParams    map[types.StoreKey]storeParams
-	// CommitStore is a common interface to unify generic CommitKVStore of different value types
-	stores          map[types.StoreKey]types.CommitStore
+	mounted         atomic.Pointer[mountedStores]
 	keysByName      map[string]types.StoreKey
 	initialVersion  int64
 	removalMap      map[types.StoreKey]bool
@@ -76,6 +77,37 @@ type Store struct {
 	listeners       map[types.StoreKey]*types.MemoryListener
 
 	commitHeader cmtproto.Header
+}
+
+// mountedStores is replaced, never changed, once published: gRPC queries and snapshots read it without the ABCI lock.
+// Publishes must not run concurrently, since Commit derives its view from the current one.
+type mountedStores struct {
+	// CommitStore is a common interface to unify generic CommitKVStore of different value types
+	stores map[types.StoreKey]types.CommitStore
+	// unwrappedStores holds the same stores without the inter-block cache.
+	unwrappedStores map[types.StoreKey]types.CommitStore
+	// keysByName is a copy of Store.keysByName taken at publish.
+	keysByName map[string]types.StoreKey
+}
+
+// The result has no keysByName until published.
+func (m *mountedStores) without(removed map[types.StoreKey]bool) *mountedStores {
+	keep := func(stores map[types.StoreKey]types.CommitStore) map[types.StoreKey]types.CommitStore {
+		kept := make(map[types.StoreKey]types.CommitStore, len(stores))
+		for key, store := range stores {
+			if !removed[key] {
+				kept[key] = store
+			}
+		}
+		return kept
+	}
+	return &mountedStores{stores: keep(m.stores), unwrappedStores: keep(m.unwrappedStores)}
+}
+
+// publish copies the name registry into m, since mounts and Commit keep writing the registry.
+func (rs *Store) publish(m *mountedStores) {
+	m.keysByName = maps.Clone(rs.keysByName)
+	rs.mounted.Store(m)
 }
 
 var (
@@ -89,18 +121,19 @@ var (
 // a store is created, KVStores must be mounted and finally LoadLatestVersion or
 // LoadVersion must be called.
 func NewStore(db dbm.DB, logger log.Logger) *Store {
-	return &Store{
+	rs := &Store{
 		db:                  db,
 		logger:              logger,
 		iavlCacheSize:       iavl.DefaultIAVLCacheSize,
 		iavlDisableFastNode: iavlDisablefastNodeDefault,
 		storesParams:        make(map[types.StoreKey]storeParams),
-		stores:              make(map[types.StoreKey]types.CommitStore),
 		keysByName:          make(map[string]types.StoreKey),
 		listeners:           make(map[types.StoreKey]*types.MemoryListener),
 		removalMap:          make(map[types.StoreKey]bool),
 		pruningManager:      pruning.NewManager(db, logger),
 	}
+	rs.mounted.Store(&mountedStores{})
+	return rs
 }
 
 // GetPruning fetches the pruning strategy from the root store.
@@ -160,33 +193,13 @@ func (rs *Store) MountStoreWithDB(key types.StoreKey, typ types.StoreType, db db
 	rs.keysByName[key.Name()] = key
 }
 
-// getCommitStore returns a mounted CommitStore for a given StoreKey. If the
-// store is wrapped in an inter-block cache, it will be unwrapped before returning.
+// getCommitStore skips the inter-block cache.
 func (rs *Store) getCommitStore(key types.StoreKey) types.CommitStore {
-	// If the Store has an inter-block cache, first attempt to lookup and unwrap
-	// the underlying CommitKVStore by StoreKey. If it does not exist, fallback to
-	// the main mapping of CommitKVStores.
-	if rs.interBlockCache != nil {
-		if store := rs.interBlockCache.Unwrap(key); store != nil {
-			return store
-		}
-	}
-
-	return rs.stores[key]
-}
-
-// getCommitKVStore returns a mounted CommitKVStore for a given StoreKey. If the
-// store is wrapped in an inter-block cache, it will be unwrapped before returning.
-func (rs *Store) getCommitKVStore(key types.StoreKey) types.CommitKVStore {
-	store, ok := rs.getCommitStore(key).(types.CommitKVStore)
-	if !ok {
-		panic(fmt.Sprintf("store with key %v is not CommitKVStore", key))
-	}
-
-	return store
+	return rs.mounted.Load().unwrappedStores[key]
 }
 
 // StoreKeysByName returns mapping storeNames -> StoreKeys
+// It returns the live mount registry, which Commit writes: read it only under the ABCI lock.
 func (rs *Store) StoreKeysByName() map[string]types.StoreKey {
 	return rs.keysByName
 }
@@ -301,7 +314,11 @@ func (rs *Store) loadVersion(ver int64, upgrades *types.StoreUpgrades) error {
 	}
 
 	rs.lastCommitInfo.Store(cInfo)
-	rs.stores = newStores
+	mounted := &mountedStores{stores: newStores, unwrappedStores: newStores}
+	if rs.interBlockCache != nil {
+		mounted.stores = rs.resetAndWrapInterBlockCache(newStores)
+	}
+	rs.publish(mounted)
 
 	// load any snapshot heights we missed from disk to be pruned on the next run
 	if err := rs.pruningManager.LoadSnapshotHeights(rs.db); err != nil {
@@ -309,6 +326,22 @@ func (rs *Store) loadVersion(ver int64, upgrades *types.StoreUpgrades) error {
 	}
 
 	return nil
+}
+
+// resetAndWrapInterBlockCache resets first: values cached from replaced stores must not outlive them.
+func (rs *Store) resetAndWrapInterBlockCache(stores map[types.StoreKey]types.CommitStore) map[types.StoreKey]types.CommitStore {
+	rs.interBlockCache.Reset()
+
+	wrapped := make(map[types.StoreKey]types.CommitStore, len(stores))
+	for key, store := range stores {
+		// Only IAVL: transient stores clear on Commit, which a write-through cache would not see.
+		if store.GetStoreType() == types.StoreTypeIAVL {
+			store = rs.interBlockCache.GetStoreCache(key, store.(types.CommitKVStore))
+		}
+		wrapped[key] = store
+	}
+
+	return wrapped
 }
 
 func (rs *Store) getCommitID(infos map[string]types.StoreInfo, name string) types.CommitID {
@@ -481,19 +514,22 @@ func (rs *Store) Commit() types.CommitID {
 		rs.logger.Debug("commit header and version mismatch", "header_height", rs.commitHeader.Height, "version", version)
 	}
 
-	cInfo := commitStores(version, rs.stores, rs.removalMap)
+	mounted := rs.mounted.Load()
+	cInfo := commitStores(version, mounted.stores, rs.removalMap)
 	cInfo.Timestamp = rs.commitHeader.Time
 	rs.lastCommitInfo.Store(cInfo)
 
 	defer rs.flushMetadata(rs.db, version, cInfo)
 
 	// remove remnants of removed stores
-	for sk := range rs.removalMap {
-		if _, ok := rs.stores[sk]; ok {
-			delete(rs.stores, sk)
-			delete(rs.storesParams, sk)
-			delete(rs.keysByName, sk.Name())
+	if len(rs.removalMap) > 0 {
+		for sk := range rs.removalMap {
+			if _, ok := mounted.stores[sk]; ok {
+				delete(rs.storesParams, sk)
+				delete(rs.keysByName, sk.Name())
+			}
 		}
+		rs.publish(mounted.without(rs.removalMap))
 	}
 
 	// reset the removalMap
@@ -515,11 +551,12 @@ func (rs *Store) Commit() types.CommitID {
 // WorkingHash returns the current hash of the store.
 // it will be used to get the current app hash before commit.
 func (rs *Store) WorkingHash() []byte {
-	storeInfos := make([]types.StoreInfo, 0, len(rs.stores))
-	storeKeys := keysFromStoreKeyMap(rs.stores)
+	stores := rs.mounted.Load().stores
+	storeInfos := make([]types.StoreInfo, 0, len(stores))
+	storeKeys := keysFromStoreKeyMap(stores)
 
 	for _, key := range storeKeys {
-		store := rs.stores[key]
+		store := stores[key]
 
 		if store.GetStoreType() != types.StoreTypeIAVL {
 			continue
@@ -552,7 +589,7 @@ func (rs *Store) CacheWrap() types.CacheWrap {
 // It implements the MultiStore interface.
 func (rs *Store) CacheMultiStore() types.CacheMultiStore {
 	stores := make(map[types.StoreKey]types.CacheWrapper)
-	for k, v := range rs.stores {
+	for k, v := range rs.mounted.Load().stores {
 		store := types.CacheWrapper(v)
 		if kv, ok := store.(types.KVStore); ok {
 			// Wire the listenkv.Store to allow listeners to observe the writes from the cache store,
@@ -574,14 +611,10 @@ func (rs *Store) CacheMultiStoreWithVersion(version int64) (types.CacheMultiStor
 	cachedStores := make(map[types.StoreKey]types.CacheWrapper)
 	var commitInfo *types.CommitInfo
 	storeInfos := map[string]bool{}
-	for key, store := range rs.stores {
+	for key, store := range rs.mounted.Load().unwrappedStores {
 		var cacheStore types.CacheWrapper
 		switch store.GetStoreType() {
 		case types.StoreTypeIAVL:
-			// If the store is wrapped with an inter-block cache, we must first unwrap
-			// it to get the underlying IAVL store.
-			store = rs.getCommitKVStore(key)
-
 			// Attempt to lazy-load an already saved IAVL store version. If the
 			// version does not exist or is pruned, an error should be returned.
 			var err error
@@ -652,7 +685,7 @@ func (rs *Store) GetStore(key types.StoreKey) types.Store {
 // NOTE: The returned KVStore may be wrapped in an inter-block cache if it is
 // set on the root store.
 func (rs *Store) GetKVStore(key types.StoreKey) types.KVStore {
-	s := rs.stores[key]
+	s := rs.mounted.Load().stores[key]
 	if s == nil {
 		panic(fmt.Sprintf("store does not exist for key: %s", key.Name()))
 	}
@@ -670,7 +703,7 @@ func (rs *Store) GetKVStore(key types.StoreKey) types.KVStore {
 
 // GetObjKVStore returns a mounted ObjKVStore for a given StoreKey.
 func (rs *Store) GetObjKVStore(key types.StoreKey) types.ObjKVStore {
-	s := rs.stores[key]
+	s := rs.mounted.Load().stores[key]
 	if s == nil {
 		panic(fmt.Sprintf("store does not exist for key: %s", key.Name()))
 	}
@@ -698,16 +731,12 @@ func (rs *Store) PruneStores(pruningHeight int64) (err error) {
 
 	rs.logger.Debug("pruning store", "heights", pruningHeight)
 
-	for key, store := range rs.stores {
+	for key, store := range rs.mounted.Load().unwrappedStores {
 		rs.logger.Debug("pruning store", "key", key) // Also log store.name (a private variable)?
 
-		// If the store is wrapped with an inter-block cache, we must first unwrap
-		// it to get the underlying IAVL store.
 		if store.GetStoreType() != types.StoreTypeIAVL {
 			continue
 		}
-
-		store = rs.getCommitKVStore(key)
 
 		err := store.(*iavl.Store).DeleteVersionsTo(pruningHeight)
 		if err == nil {
@@ -745,12 +774,13 @@ func (rs *Store) PruneStores(pruningHeight int64) (err error) {
 // a Store. If the Store is wrapped in an inter-block cache, it will be unwrapped
 // prior to being returned. If the StoreKey does not exist, nil is returned.
 func (rs *Store) GetStoreByName(name string) types.Store {
-	key := rs.keysByName[name]
+	mounted := rs.mounted.Load()
+	key := mounted.keysByName[name]
 	if key == nil {
 		return nil
 	}
 
-	return rs.getCommitStore(key)
+	return mounted.unwrappedStores[key]
 }
 
 // Query calls substore.Query with the same `req` where `req.Path` is
@@ -814,11 +844,8 @@ func (rs *Store) SetInitialVersion(version int64) error {
 
 	// Loop through all the stores, if it's an IAVL store, then set initial
 	// version on it.
-	for key, store := range rs.stores {
+	for _, store := range rs.mounted.Load().unwrappedStores {
 		if store.GetStoreType() == types.StoreTypeIAVL {
-			// If the store is wrapped with an inter-block cache, we must first unwrap
-			// it to get the underlying IAVL store.
-			store = rs.getCommitKVStore(key)
 			store.(types.StoreWithInitialVersion).SetInitialVersion(version)
 		}
 	}
@@ -862,9 +889,9 @@ func (rs *Store) Snapshot(height uint64, protoWriter protoio.Writer) error {
 		name string
 	}
 	stores := []namedStore{}
-	keys := keysFromStoreKeyMap(rs.stores)
-	for _, key := range keys {
-		switch store := rs.getCommitStore(key).(type) {
+	unwrapped := rs.mounted.Load().unwrappedStores
+	for _, key := range keysFromStoreKeyMap(unwrapped) {
+		switch store := unwrapped[key].(type) {
 		case *iavl.Store:
 			stores = append(stores, namedStore{name: key.Name(), Store: store})
 		case *transient.Store, *mem.Store, *transient.ObjStore:
@@ -1042,18 +1069,7 @@ func (rs *Store) loadCommitStoreFromParams(key types.StoreKey, id types.CommitID
 		panic("recursive MultiStores not yet supported")
 
 	case types.StoreTypeIAVL:
-		store, err := iavl.LoadStoreWithOpts(db, rs.logger, key, id, params.initialVersion, rs.iavlCacheSize, rs.iavlDisableFastNode, iavltree.AsyncPruningOption(!rs.iavlSyncPruning))
-		if err != nil {
-			return nil, err
-		}
-		if rs.interBlockCache != nil {
-			// Wrap and get a CommitKVStore with inter-block caching. Note, this should
-			// only wrap the primary CommitKVStore, not any store that is already
-			// branched as that will create unexpected behavior.
-			store = rs.interBlockCache.GetStoreCache(key, store)
-		}
-
-		return store, err
+		return iavl.LoadStoreWithOpts(db, rs.logger, key, id, params.initialVersion, rs.iavlCacheSize, rs.iavlDisableFastNode, iavltree.AsyncPruningOption(!rs.iavlSyncPruning))
 
 	case types.StoreTypeDB:
 		return commitDBStoreAdapter{Store: dbadapter.Store{DB: db}}, nil
@@ -1085,10 +1101,10 @@ func (rs *Store) loadCommitStoreFromParams(key types.StoreKey, id types.CommitID
 }
 
 func (rs *Store) buildCommitInfo(version int64) *types.CommitInfo {
-	keys := keysFromStoreKeyMap(rs.stores)
+	stores := rs.mounted.Load().stores
 	storeInfos := []types.StoreInfo{}
-	for _, key := range keys {
-		store := rs.stores[key]
+	for _, key := range keysFromStoreKeyMap(stores) {
+		store := stores[key]
 		storeType := store.GetStoreType()
 		if storeType == types.StoreTypeTransient || storeType == types.StoreTypeMemory || storeType == types.StoreTypeObject {
 			continue
@@ -1110,11 +1126,8 @@ func (rs *Store) RollbackToVersion(target int64) error {
 		return fmt.Errorf("invalid rollback height target: %d", target)
 	}
 
-	for key, store := range rs.stores {
+	for _, store := range rs.mounted.Load().unwrappedStores {
 		if store.GetStoreType() == types.StoreTypeIAVL {
-			// If the store is wrapped with an inter-block cache, we must first unwrap
-			// it to get the underlying IAVL store.
-			store = rs.getCommitKVStore(key)
 			err := store.(*iavl.Store).LoadVersionForOverwriting(target)
 			if err != nil {
 				return err

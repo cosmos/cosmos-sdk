@@ -184,7 +184,7 @@ func (s *E2ETestSuite) TestCmdRevokeAuthorizations() {
 	twoHours := time.Now().Add(time.Minute * time.Duration(120)).Unix()
 
 	// send-authorization
-	_, err := authzclitestutil.CreateGrant(
+	out, err := authzclitestutil.CreateGrant(
 		val.ClientCtx,
 		[]string{
 			grantee.String(),
@@ -198,10 +198,12 @@ func (s *E2ETestSuite) TestCmdRevokeAuthorizations() {
 		},
 	)
 	s.Require().NoError(err)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	var response sdk.TxResponse
+	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &response), out.String())
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val.ClientCtx, response.TxHash, 0))
 
 	// generic-authorization
-	_, err = authzclitestutil.CreateGrant(
+	out, err = authzclitestutil.CreateGrant(
 		val.ClientCtx,
 		[]string{
 			grantee.String(),
@@ -215,10 +217,11 @@ func (s *E2ETestSuite) TestCmdRevokeAuthorizations() {
 		},
 	)
 	s.Require().NoError(err)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &response), out.String())
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val.ClientCtx, response.TxHash, 0))
 
 	// generic-authorization used for amino testing
-	_, err = authzclitestutil.CreateGrant(
+	out, err = authzclitestutil.CreateGrant(
 		val.ClientCtx,
 		[]string{
 			grantee.String(),
@@ -233,7 +236,8 @@ func (s *E2ETestSuite) TestCmdRevokeAuthorizations() {
 		},
 	)
 	s.Require().NoError(err)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &response), out.String())
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val.ClientCtx, response.TxHash, 0))
 
 	testCases := []struct {
 		name         string

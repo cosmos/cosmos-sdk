@@ -1,6 +1,7 @@
 package types_test
 
 import (
+	"math"
 	"testing"
 	"time"
 
@@ -442,6 +443,15 @@ func TestOverflowAndNegativeVestedCoinsPeriods(t *testing.T) {
 			"vesting start-time cannot be before end-time", // it overflow to a negative number, making start-time > end-time
 		},
 		{
+			"overflow that wraps back past start-time",
+			types.Periods{
+				types.Period{Length: math.MaxInt64, Amount: sdk.Coins{sdk.NewInt64Coin(feeDenom, 500), sdk.NewInt64Coin(stakeDenom, 50)}},
+				types.Period{Length: math.MaxInt64, Amount: sdk.Coins{sdk.NewInt64Coin(feeDenom, 250), sdk.NewInt64Coin(stakeDenom, 25)}},
+				types.Period{Length: 3, Amount: sdk.Coins{sdk.NewInt64Coin(feeDenom, 250), sdk.NewInt64Coin(stakeDenom, 25)}},
+			},
+			"cumulative endTime overflowed", // wraps around to startTime + 1
+		},
+		{
 			"good periods that are not negative nor overflow",
 			types.Periods{
 				types.Period{Length: now.Unix() - 1000, Amount: sdk.Coins{sdk.NewInt64Coin(feeDenom, 500), sdk.NewInt64Coin(stakeDenom, 50)}},
@@ -851,14 +861,16 @@ func TestGenesisAccountValidate(t *testing.T) {
 			"invalid vesting period lengths",
 			types.NewPeriodicVestingAccountRaw(
 				baseVestingWithCoins,
-				0, types.Periods{types.Period{Length: int64(50), Amount: sdk.Coins{sdk.NewInt64Coin(sdk.DefaultBondDenom, 50)}}}),
+				0, types.Periods{types.Period{Length: int64(50), Amount: sdk.Coins{sdk.NewInt64Coin(sdk.DefaultBondDenom, 50)}}},
+			),
 			true,
 		},
 		{
 			"invalid vesting period amounts",
 			types.NewPeriodicVestingAccountRaw(
 				baseVestingWithCoins,
-				0, types.Periods{types.Period{Length: int64(100), Amount: sdk.Coins{sdk.NewInt64Coin(sdk.DefaultBondDenom, 25)}}}),
+				0, types.Periods{types.Period{Length: int64(100), Amount: sdk.Coins{sdk.NewInt64Coin(sdk.DefaultBondDenom, 25)}}},
+			),
 			true,
 		},
 		{

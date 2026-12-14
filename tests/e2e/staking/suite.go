@@ -64,7 +64,7 @@ func (s *E2ETestSuite) SetupSuite() {
 	var txRes sdk.TxResponse
 	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &txRes))
 	s.Require().Equal(uint32(0), txRes.Code)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val.ClientCtx, txRes.TxHash, 0))
 
 	unbondingAmount := sdk.NewCoin(sdk.DefaultBondDenom, math.NewInt(5))
 
@@ -79,7 +79,7 @@ func (s *E2ETestSuite) SetupSuite() {
 	s.Require().NoError(err)
 	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &txRes))
 	s.Require().Equal(uint32(0), txRes.Code)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val.ClientCtx, txRes.TxHash, 0))
 
 	// unbonding the amount
 	out, err = MsgUnbondExec(
@@ -92,7 +92,7 @@ func (s *E2ETestSuite) SetupSuite() {
 	s.Require().NoError(err)
 	s.Require().NoError(val.ClientCtx.Codec.UnmarshalJSON(out.Bytes(), &txRes))
 	s.Require().Equal(uint32(0), txRes.Code)
-	s.Require().NoError(s.network.WaitForNextBlock())
+	s.Require().NoError(clitestutil.CheckTxCode(s.network, val.ClientCtx, txRes.TxHash, 0))
 }
 
 func (s *E2ETestSuite) TearDownSuite() {

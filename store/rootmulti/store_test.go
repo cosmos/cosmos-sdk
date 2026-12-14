@@ -372,7 +372,6 @@ func TestCommitAndReloadPublishNewStores(t *testing.T) {
 		mountedType     types.CommitStore
 	}{
 		{name: "no inter-block cache", mountedType: &iavl.Store{}},
-		// The cache splits the published stores into two maps.
 		{
 			name:            "inter-block cache",
 			interBlockCache: cache.NewCommitKVStoreCacheManager(cache.DefaultCommitKVStoreCacheSize),

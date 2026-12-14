@@ -82,12 +82,9 @@ type Store struct {
 // mountedStores is replaced, never changed, once published: gRPC queries and snapshots read it without the ABCI lock.
 // Publishes must not run concurrently, since Commit derives its view from the current one.
 type mountedStores struct {
-	// CommitStore is a common interface to unify generic CommitKVStore of different value types
-	stores map[types.StoreKey]types.CommitStore
-	// unwrappedStores holds the same stores without the inter-block cache.
+	stores          map[types.StoreKey]types.CommitStore
 	unwrappedStores map[types.StoreKey]types.CommitStore
-	// keysByName is a copy of Store.keysByName taken at publish.
-	keysByName map[string]types.StoreKey
+	keysByName      map[string]types.StoreKey
 }
 
 // The result has no keysByName until published.
@@ -193,7 +190,6 @@ func (rs *Store) MountStoreWithDB(key types.StoreKey, typ types.StoreType, db db
 	rs.keysByName[key.Name()] = key
 }
 
-// getCommitStore skips the inter-block cache.
 func (rs *Store) getCommitStore(key types.StoreKey) types.CommitStore {
 	return rs.mounted.Load().unwrappedStores[key]
 }

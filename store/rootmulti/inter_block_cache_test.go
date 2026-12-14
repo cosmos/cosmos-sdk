@@ -133,8 +133,7 @@ func (s *InterBlockCacheSuite) restore(source, target *rootmulti.Store) {
 
 func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	testCases := []struct {
-		name string
-		// malleate fills the cache, then replaces the stores under it.
+		name     string
 		malleate func(store *rootmulti.Store)
 		expected []byte
 		// queried is read from the last committed version, which skips the inter-block cache.
@@ -214,7 +213,6 @@ func (s *InterBlockCacheSuite) TestReloadedStoresDropCachedValues() {
 	}
 }
 
-// A reload racing these lookups is reliably caught only under -race.
 // Stops at the name lookup: iavl.Store.Query still reads the live MutableTree during Commit.
 func lookupStoreByName(store *rootmulti.Store, storeName string, stop <-chan struct{}) {
 	for {
@@ -249,8 +247,7 @@ func (s *InterBlockCacheSuite) TestQueryDuringReload() {
 		name string
 		// malleate runs before queries start, as a node loads its stores before serving gRPC.
 		malleate func(store *rootmulti.Store)
-		// reload replaces or removes stores while queries run.
-		reload func(store *rootmulti.Store)
+		reload   func(store *rootmulti.Store)
 	}{
 		{
 			name: "commit removes a store deleted by an upgrade",

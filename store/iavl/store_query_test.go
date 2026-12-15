@@ -98,6 +98,21 @@ func (db *failingDB) Get(key []byte) ([]byte, error) {
 	return db.DB.Get(key)
 }
 
+// pruneAfterCheckTree prunes a version right after reporting it exists, as a background pruner can between Query's check and its read.
+type pruneAfterCheckTree struct {
+	Tree
+}
+
+func (t *pruneAfterCheckTree) VersionExists(version int64) bool {
+	exists := t.Tree.VersionExists(version)
+	if exists {
+		if err := t.DeleteVersionsTo(version); err != nil {
+			panic(err)
+		}
+	}
+	return exists
+}
+
 type reusingDB struct {
 	dbm.DB
 }
@@ -393,11 +408,15 @@ func (s *QueryTestSuite) TestQueryPinnedVersion() {
 	})
 }
 
-func (s *QueryTestSuite) TestQueryPrunedVersion() {
-	// LoadStore prunes in the background; prune in the call so the version is gone when it returns.
+// loadStoreSyncPruning reopens s.db with pruning in the caller, so a pruned version is gone when DeleteVersionsTo returns.
+func (s *QueryTestSuite) loadStoreSyncPruning() {
 	store, err := LoadStoreWithOpts(s.db, log.NewNopLogger(), types.NewKVStoreKey("test"), types.CommitID{Version: latestVersion}, 0, cacheSize, s.disableFastNode, iavl.AsyncPruningOption(false))
 	s.Require().NoError(err)
 	s.store = store.(*Store)
+}
+
+func (s *QueryTestSuite) TestQueryPrunedVersion() {
+	s.loadStoreSyncPruning()
 	s.Require().NoError(s.store.DeleteVersionsTo(emptyVersion))
 
 	s.runQueries([]queryTestCase{
@@ -420,6 +439,31 @@ func (s *QueryTestSuite) TestQueryPrunedVersion() {
 			expValue:  []byte("first"),
 		},
 	})
+}
+
+func (s *QueryTestSuite) TestQueryPrunedAfterVersionCheck() {
+	for _, tc := range []queryTestCase{
+		{
+			name:      "key",
+			req:       types.RequestQuery{Path: "/key", Data: []byte("key2"), Height: firstVersion},
+			expHeight: firstVersion,
+			expLog:    iavl.ErrVersionDoesNotExist.Error(),
+		},
+		{
+			name:      "subspace",
+			req:       types.RequestQuery{Path: "/subspace", Data: []byte("key"), Height: firstVersion},
+			expHeight: firstVersion,
+			expLog:    iavl.ErrVersionDoesNotExist.Error(),
+		},
+	} {
+		s.Run(tc.name, func() {
+			// Each case prunes its version for good, so it starts from fresh state.
+			s.SetupTest()
+			s.loadStoreSyncPruning()
+			s.store.tree = &pruneAfterCheckTree{Tree: s.store.tree}
+			s.Require().NoError(s.checkQuery(tc))
+		})
+	}
 }
 
 func (s *QueryTestSuite) TestQuerySubspaceFromReusedBuffers() {

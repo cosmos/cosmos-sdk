@@ -301,9 +301,9 @@ func getHeight(tree Tree, req *types.RequestQuery) int64 {
 // Keys are read from the immutable tree saved at the response height, not the
 // working tree, which holds uncommitted writes. Height 0 still resolves through
 // the working tree's version. A read of the latest version can see the next
-// version during SaveVersion (cosmos/iavl#1171), a Set can race any saved
-// version read (cosmos/iavl#1176), and pruning the height mid-read can truncate
-// a /subspace result.
+// version during SaveVersion (cosmos/iavl#1171), a Set or Remove can race any
+// saved version read (cosmos/iavl#1176), and pruning the height mid-read can
+// truncate a /subspace result or make a /key read panic.
 func (st *Store) Query(req *types.RequestQuery) (res *types.ResponseQuery, err error) {
 	if len(req.Data) == 0 {
 		return &types.ResponseQuery{}, errorsmod.Wrap(types.ErrTxDecode, "query cannot be zero length")

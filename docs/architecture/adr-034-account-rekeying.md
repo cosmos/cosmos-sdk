@@ -44,12 +44,12 @@ This works because `BaseAccount` stores the account's public key in state. Signa
 
 ```protobuf
 service Msg {
-  rpc ChangePubKey(MsgChangePubKey) returns (MsgChangePubKeyResponse);
+  rpc RotatePubKey(MsgRotatePubKey) returns (MsgRotatePubKeyResponse);
 }
 
-message MsgChangePubKey {
+message MsgRotatePubKey {
   option (cosmos.msg.v1.signer) = "address";
-  option (amino.name)           = "cosmos-sdk/MsgChangePubKey";
+  option (amino.name)           = "cosmos-sdk/MsgRotatePubKey";
 
   string              address     = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
   google.protobuf.Any new_pub_key = 2 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
@@ -57,22 +57,22 @@ message MsgChangePubKey {
   bytes proof = 3;
 }
 
-message MsgChangePubKeyResponse {}
+message MsgRotatePubKeyResponse {}
 ```
 
-`MsgChangePubKey` is signed by the account's current key, like any other tx from the account. `proof` holds the proto encoding of `cosmos.tx.signing.v1beta1.SignatureDescriptor.Data`. It is kept as opaque bytes to avoid putting a oneof through the aminojson encoder.
+`MsgRotatePubKey` is signed by the account's current key, like any other tx from the account. `proof` holds the proto encoding of `cosmos.tx.signing.v1beta1.SignatureDescriptor.Data`. It is kept as opaque bytes to avoid putting a oneof through the aminojson encoder.
 
 ### 2. Proof of possession is required
 
 A wrong key means permanent loss of the account, including staked funds and validator ownership. Binding an account to a key you don't control also confuses attribution. The new key must therefore sign a proof.
 
-The new key signs a `ChangePubKeyProofDoc`:
+The new key signs a `RotatePubKeyProofDoc`:
 
 ```protobuf
-// ChangePubKeyProofDoc is signed by the new key to prove possession. It has no
+// RotatePubKeyProofDoc is signed by the new key to prove possession. It has no
 // signer option and no Msg service, so it can never execute.
-message ChangePubKeyProofDoc {
-  option (amino.name) = "cosmos-sdk/ChangePubKeyProofDoc";
+message RotatePubKeyProofDoc {
+  option (amino.name) = "cosmos-sdk/RotatePubKeyProofDoc";
 
   string              chain_id       = 1;
   uint64              account_number = 2;
@@ -86,13 +86,13 @@ The doc is signed like a tx containing it as its only message, in any sign mode 
 * `TxData`: a body whose only message is `Any(doc)`, with an empty memo, no timeout and no extension options, and an `AuthInfo` holding only a fee with no coins and zero gas. `signer_infos` is empty, so the bytes don't depend on how a multisig's signatures are later combined.
 * `SignerData`: the actual `chain_id`, account number `0`, sequence `0`, the new key, and the bech32 encoding of `new_pub_key.Address()`. For a multisig new key, `SignerData` holds the multisig's address and key, as in a multisig tx, while each member's wallet call selects the member's own key.
 
-For `SIGN_MODE_DIRECT` the body and auth-info bytes are the deterministic proto encoding (fields in field-number order, default values omitted) of the tx data above. Both `Any`s use the SDK's slash-prefixed type URLs: `/cosmos.auth.v1beta1.ChangePubKeyProofDoc` for the message and the key's usual URL (e.g. `/cosmos.crypto.secp256k1.PubKey`) for `new_pub_key`. The `AuthInfo` contains a present but empty `Fee` message. The verifier uses `msg.new_pub_key` as normalized by the SDK's interface unpacking, which re-encodes it with `codectypes.NewAnyWithValue`, multisig subkeys included, before the handler runs. Signers must encode the key the same way. A golden test pins these bytes.
+For `SIGN_MODE_DIRECT` the body and auth-info bytes are the deterministic proto encoding (fields in field-number order, default values omitted) of the tx data above. Both `Any`s use the SDK's slash-prefixed type URLs: `/cosmos.auth.v1beta1.RotatePubKeyProofDoc` for the message and the key's usual URL (e.g. `/cosmos.crypto.secp256k1.PubKey`) for `new_pub_key`. The `AuthInfo` contains a present but empty `Fee` message. The verifier uses `msg.new_pub_key` as normalized by the SDK's interface unpacking, which re-encodes it with `codectypes.NewAnyWithValue`, multisig subkeys included, before the handler runs. Signers must encode the key the same way. A golden test pins these bytes.
 
-These values are fixed so the signer and the chain build the same bytes. The chain does not rely on them for safety. The doc's `chain_id` (the current chain ID), `account_number` (the target account's stored account number) and `address` (`MsgChangePubKey.address`) bind the proof to one account on one chain, so a proof made for one account or chain is rejected for another. The doc is never executable because it has no signer option, no `Msg` service and no router entry.
+These values are fixed so the signer and the chain build the same bytes. The chain does not rely on them for safety. The doc's `chain_id` (the current chain ID), `account_number` (the target account's stored account number) and `address` (`MsgRotatePubKey.address`) bind the proof to one account on one chain, so a proof made for one account or chain is rejected for another. The doc is never executable because it has no signer option, no `Msg` service and no router entry.
 
 A sign mode whose handler can't build bytes for this tx fails the proof. For example, `SIGN_MODE_DIRECT_AUX` needs the message's signers.
 
-The doc has no freshness component such as the account sequence or the current pubkey, so proofs are reusable by design. A proof made for key K on account A stays valid after A rotates away from K, and the account's current key holder can later rotate A back to K without asking K's owner to sign again. The impact is low: only the current key holder can submit `MsgChangePubKey`, and the proof only shows that K's owner once agreed to control A. Wallets that care about this should treat a past proof as standing consent.
+The doc has no freshness component such as the account sequence or the current pubkey, so proofs are reusable by design. A proof made for key K on account A stays valid after A rotates away from K, and the account's current key holder can later rotate A back to K without asking K's owner to sign again. The impact is low: only the current key holder can submit `MsgRotatePubKey`, and the proof only shows that K's owner once agreed to control A. Wallets that care about this should treat a past proof as standing consent.
 
 For a single key, the proof is a `SingleSignatureData` verified with `new_pub_key.VerifySignature`. For a multisig new key, the proof is a `MultiSignatureData` that meets the new key's threshold, verified with `LegacyAminoPubKey.VerifyMultisignature`. Each signature's mode selects its sign bytes, so members of a multisig may use different modes. A multisignature proof may nest at most 2 `MultiSignatureData` levels, matching the limit on the new key's multisig nesting.
 
@@ -119,9 +119,9 @@ An account can rekey only if all of the following hold:
 * its stored pubkey is not nil when the handler runs;
 * its stored pubkey is not a `*ModuleCredential`.
 
-That excludes gov, group policies and other module-derived accounts. The non-nil rule also excludes accounts that never had a key, such as CosmWasm contract accounts and ibc-go interchain accounts. Those are not `ModuleAccountI` and have a nil stored pubkey, but they can still dispatch messages as themselves (a contract forwarding `Any` or Stargate messages, or an ICA host whose `AllowMessages` includes `MsgChangePubKey`). Without the rule, such a dispatch could bind the account to an attacker's key, and the attacker could then sign txs for it directly, bypassing the contract logic or controller. Legitimate user signers lose nothing: `SetPubKeyDecorator` stores the signer's pubkey earlier in the same tx, so by the time the handler runs their stored pubkey is set.
+That excludes gov, group policies and other module-derived accounts. The non-nil rule also excludes accounts that never had a key, such as CosmWasm contract accounts and ibc-go interchain accounts. Those are not `ModuleAccountI` and have a nil stored pubkey, but they can still dispatch messages as themselves (a contract forwarding `Any` or Stargate messages, or an ICA host whose `AllowMessages` includes `MsgRotatePubKey`). Without the rule, such a dispatch could bind the account to an attacker's key, and the attacker could then sign txs for it directly, bypassing the contract logic or controller. Legitimate user signers lose nothing: `SetPubKeyDecorator` stores the signer's pubkey earlier in the same tx, so by the time the handler runs their stored pubkey is set.
 
-`x/authz` refuses to grant `MsgChangePubKey` and refuses to dispatch it, including under a `GenericAuthorization` created before this feature existed. A grant would let the grantee take over the granter's account.
+`x/authz` refuses to grant `MsgRotatePubKey` and refuses to dispatch it, including under a `GenericAuthorization` created before this feature existed. A grant would let the grantee take over the granter's account.
 
 ### 5. Ante handler rule
 
@@ -163,13 +163,13 @@ message Params {
 * `pub_key_change_enabled` defaults to `false`, and the 7 -> 8 migration sets it to `false`. Governance enables it with `MsgUpdateParams`.
 * `pub_key_change_cost` defaults to `50000` gas and must be non-zero. The handler charges it on top of normal tx byte and store write gas.
 
-An account that has rekeyed cannot be pruned automatically, because recreating its address would need the original pubkey, which the owner may no longer have. The SDK does not prune accounts today, but `PubKeyChangeCost` compensates for this externality. A future `MsgDeleteAccount` could let rekeyed accounts prune themselves for a gas refund.
+An account that has rekeyed cannot be pruned automatically, because recreating its address would need the original pubkey, which the owner may no longer have. The SDK does not prune accounts today, but `PubKeyRotateCost` compensates for this externality. A future `MsgDeleteAccount` could let rekeyed accounts prune themselves for a gas refund.
 
 ```go
-ctx.GasMeter().ConsumeGas(params.PubKeyChangeCost, "change pubkey")
+ctx.GasMeter().ConsumeGas(params.PubKeyRotateCost, "change pubkey")
 ```
 
-The handler checks, in order: the param is enabled (`ErrPubKeyChangeDisabled`); the account exists and may rekey under decision 4 (`ErrAccountNotRekeyable`); the new key is acceptable (`ErrInvalidNewPubKey`). It then consumes `PubKeyChangeCost` gas, before the proof is decoded, so a tx whose proof fails still pays for the signature verification it caused. Next it checks that the proof is valid for the proof doc defined in decision 2 (`ErrInvalidPubKeyProof`) and runs the registered `PubKeyChangeHooks`. Hooks let modules reject a change that would violate an invariant involving the account's current authentication key. Only after every hook succeeds does the handler set the new pubkey and save the account, which updates `RekeyIndex`. It emits a `change_pubkey` event with attributes `address`, `old_pubkey`, `old_pubkey_address`, `new_pubkey` and `new_pubkey_address`. The pubkeys are the proto JSON of their `Any`, so the event alone is enough to verify signatures made with either key.
+The handler checks, in order: the param is enabled (`ErrPubKeyRotateDisabled`); the account exists and may rekey under decision 4 (`ErrAccountNotRekeyable`); the new key is acceptable (`ErrInvalidNewPubKey`). It then consumes `PubKeyRotateCost` gas, before the proof is decoded, so a tx whose proof fails still pays for the signature verification it caused. Next it checks that the proof is valid for the proof doc defined in decision 2 (`ErrInvalidPubKeyProof`) and runs the registered `PubKeyRotateHooks`. Hooks let modules reject a change that would violate an invariant involving the account's current authentication key. Only after every hook succeeds does the handler set the new pubkey and save the account, which updates `RekeyIndex`. It emits a `change_pubkey` event with attributes `address`, `old_pubkey`, `old_pubkey_address`, `new_pubkey` and `new_pubkey_address`. The pubkeys are the proto JSON of their `Any`, so the event alone is enough to verify signatures made with either key.
 
 ### 8. Queries
 

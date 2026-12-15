@@ -3,6 +3,8 @@ package client_test
 import (
 	"context"
 	"fmt"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/spf13/cobra"
@@ -10,7 +12,11 @@ import (
 
 	"github.com/cosmos/cosmos-sdk/client"
 	"github.com/cosmos/cosmos-sdk/client/flags"
+	"github.com/cosmos/cosmos-sdk/crypto/hd"
+	"github.com/cosmos/cosmos-sdk/crypto/keyring"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/testutil"
+	sdk "github.com/cosmos/cosmos-sdk/types"
 )
 
 func TestValidateCmd(t *testing.T) {
@@ -136,4 +142,34 @@ func TestSetCmdClientContextHandler(t *testing.T) {
 			require.Equal(t, tc.expectedContext, clientCtx)
 		})
 	}
+}
+
+// ledgerKeyring holds a Ledger key under any name.
+type ledgerKeyring struct{ keyring.Keyring }
+
+func (ledgerKeyring) Key(name string) (*keyring.Record, error) {
+	return keyring.NewLedgerRecord(name, secp256k1.GenPrivKey().PubKey(), hd.NewFundraiserParams(0, sdk.CoinType, 0))
+}
+
+func TestGetClientTxContextLedgerSignMode(t *testing.T) {
+	clientCtx := client.Context{}.WithKeyring(ledgerKeyring{})
+	cmd := &cobra.Command{}
+	flags.AddTxFlagsToCmd(cmd)
+	require.NoError(t, cmd.Flags().Set(flags.FlagFrom, "ledger"))
+	cmd.SetContext(context.WithValue(context.Background(), client.ClientContextKey, &clientCtx))
+
+	stdout := os.Stdout
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout = w
+	clientCtx, err = client.GetClientTxContext(cmd)
+	os.Stdout = stdout
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	require.Equal(t, flags.SignModeLegacyAminoJSON, clientCtx.SignModeStr)
+	// stdout is left to the command's output, such as a generated or signed tx
+	out, err := io.ReadAll(r)
+	require.NoError(t, err)
+	require.Empty(t, string(out))
 }

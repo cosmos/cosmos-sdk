@@ -32,7 +32,7 @@ Several properties of the current SDK shape this design:
 
 * **Move funds to a new account.** Doesn't work for bonded stake, vesting schedules, validator ownership or anything else keyed by address (see Context).
 * **Rekey without a proof of possession.** A typo or wrong key permanently locks the account, including staked funds and validator ownership, and an account can bind itself to a key someone else controls, which confuses attribution.
-* **Allow rekeying through authz, group or gov.** This would let a grantee or a module take over the granter's account (decision 4).
+* **Allow rekeying through authz, group or gov.** This would let a grantee or a module take over the granter's account.
 
 ## Decision
 
@@ -51,16 +51,20 @@ message MsgRotatePubKey {
   option (cosmos.msg.v1.signer) = "address";
   option (amino.name)           = "cosmos-sdk/MsgRotatePubKey";
 
-  string              address     = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
-  google.protobuf.Any new_pub_key = 2 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+  string              address       = 1 [(cosmos_proto.scalar) = "cosmos.AddressString"];
+  google.protobuf.Any new_pub_key   = 2 [(cosmos_proto.accepts_interface) = "cosmos.crypto.PubKey"];
+  // rotate_height is the height whose EndBlocker executes the rotation. 0 means the current height.
+  uint64              rotate_height = 3;
   // proof is the proto encoding of cosmos.tx.signing.v1beta1.SignatureDescriptor.Data.
-  bytes proof = 3;
+  bytes               proof         = 4;
 }
 
 message MsgRotatePubKeyResponse {}
 ```
 
-`MsgRotatePubKey` is signed by the account's current key, like any other tx from the account. `proof` holds the proto encoding of `cosmos.tx.signing.v1beta1.SignatureDescriptor.Data`. It is kept as opaque bytes to avoid putting a oneof through the aminojson encoder.
+`MsgRotatePubKey` is signed by the account's current key, like any other tx from the account. `rotate_height` may be at most the current height plus `pub_key_change_max_delay`. An account has at most one pending rotation, and a new `MsgRotatePubKey` replaces it. `proof` holds the proto encoding of `cosmos.tx.signing.v1beta1.SignatureDescriptor.Data`. It is kept as opaque bytes to avoid putting a oneof through the aminojson encoder.
+
+The actual rotation is performed in the EndBlocker of the `rotate_height` which must be equal to or greater than the height at which the transaction is executed on chain. A rotate height of `0` executes on the block in which the transaction lands.
 
 ### 2. Proof of possession is required
 
@@ -113,7 +117,7 @@ The handler rejects `ModuleCredential`, `secp256k1eth`, a nil key, and a key tha
 
 ### 4. Who can rekey
 
-An account can rekey only if all of the following hold:
+An account can rekey only if all of the following hold, both when `MsgRotatePubKey` is handled and when the rotation executes:
 
 * it is not an `sdk.ModuleAccountI`;
 * its stored pubkey is not nil when the handler runs;
@@ -136,17 +140,18 @@ Both checks run under the same conditions as today's address check: only when `s
 
 In simulate mode, `ConsumeTxSizeGasDecorator` sizes each missing signature from the signer's stored pubkey (falling back to the tx pubkey, then to the secp256k1 placeholder), so a gas estimate for an account rekeyed to an ML-DSA-65 key, or to a multisig of them, covers the larger signature. Gas outside simulate mode is unchanged.
 
-Txs signed by the old key fail once the rotation is committed. This covers an ordered tx with sequence `n+1` that was signed before the rotation, and unordered txs. Such txs fail in `FinalizeBlock` with no state change. An old-key tx that carries its pubkey fails the `Equals` check on the first `RecheckTx` after the rotation and is evicted from the mempool. An old-key tx that omits its pubkey passes `SetPubKeyDecorator`, and `SigVerificationDecorator` skips signature verification on recheck, so it may sit in the mempool until it is included and fails or until it expires. This is acceptable because it cannot succeed. Operators and wallets should expect such txs.
+The old key stays valid until the rotation executes. If it executes, that is at the end of block `rotate_height`, after that block's txs, and the new key is required from block `rotate_height + 1`. If the EndBlocker drops it, the old key stays. After a rotation executes, txs signed by the old key fail. This covers an ordered tx with sequence `n+1` that was signed before the rotation, and unordered txs. Such txs fail in `FinalizeBlock` with no state change. An old-key tx that carries its pubkey fails the `Equals` check on the first `RecheckTx` after the rotation and is evicted from the mempool. An old-key tx that omits its pubkey passes `SetPubKeyDecorator`, and `SigVerificationDecorator` skips signature verification on recheck, so it may sit in the mempool until it is included and fails or until it expires.
 
 ### 6. State
 
-A new `Accounts` index in the `acc` store:
+New state in the `acc` store:
 
 * `RekeyIndex`, an index in `AccountsIndexes` alongside `Number`, stored as a `collections.KeySet[collections.Pair[sdk.AccAddress, sdk.AccAddress]]` at prefix `92`. `Accounts` updates it whenever an account is set or removed. It holds (natural address of the current key, account), and only while the account has a key that is not a `ModuleCredential` and whose natural address differs from the account. Rotating back to a key whose natural address *is* the account removes the index entry.
+* `PendingRotations`, a `collections.IndexedMap` keyed by `collections.Pair[uint64, sdk.AccAddress]` (rotate height, account) and holding the new key, at prefix `93`. A unique index on the account, at prefix `94`, keeps one pending rotation per account and serves queries. The EndBlocker iterates the current height's prefix.
 
-`RekeyIndex` is filled as each account is set rather than read from genesis.
+`RekeyIndex` is filled as each account is set rather than read from genesis. `PendingRotations` is exported and imported in the auth genesis. For a zero-height export, the app's export preparation (`prepForZeroHeightGenesis` in SimApp) rewrites each rotate height as its remaining delay from the last committed height, before it resets the context height.
 
-Past keys are not kept in state. Each rotation emits a `change_pubkey` event (decision 7), so the rotation history comes from indexers that collect those events, or from full nodes that retain the transaction results. An account query at a past height on a node that keeps old state gives only the key at the end of that block, which misses intermediate keys when an account rotates more than once in a block.
+Past keys are not kept in state. Each rotation emits a `change_pubkey` event, so the rotation history comes from indexers that collect those events, or from full nodes that retain the transaction and block results. An account rotates at most once per block, so an account query at a past height on a node that keeps old state gives the key used for the next block's txs.
 
 The handler preserves the account's concrete type (for example a vesting account stays a vesting account with the same schedule), its account number and its sequence.
 
@@ -155,13 +160,15 @@ The handler preserves the account's concrete type (for example a vesting account
 ```protobuf
 message Params {
   // ... existing fields 1-6 ...
-  bool   pub_key_change_enabled = 7;
-  uint64 pub_key_change_cost    = 8;
+  bool   pub_key_change_enabled   = 7;
+  uint64 pub_key_change_cost      = 8;
+  uint64 pub_key_change_max_delay = 9;
 }
 ```
 
-* `pub_key_change_enabled` defaults to `false`, and the 7 -> 8 migration sets it to `false`. Governance enables it with `MsgUpdateParams`.
+* `pub_key_change_enabled` defaults to `false`, and the 7 -> 8 migration sets it to `false`. The migration also sets `pub_key_change_max_delay` to its default. Governance enables it with `MsgUpdateParams`.
 * `pub_key_change_cost` defaults to `50000` gas and must be non-zero. The handler charges it on top of normal tx byte and store write gas.
+* `pub_key_change_max_delay` is the most blocks `rotate_height` may be ahead of the current height. It defaults to `100000`.
 
 An account that has rekeyed cannot be pruned automatically, because recreating its address would need the original pubkey, which the owner may no longer have. The SDK does not prune accounts today, but `PubKeyRotateCost` compensates for this externality. A future `MsgDeleteAccount` could let rekeyed accounts prune themselves for a gas refund.
 
@@ -169,7 +176,13 @@ An account that has rekeyed cannot be pruned automatically, because recreating i
 ctx.GasMeter().ConsumeGas(params.PubKeyRotateCost, "change pubkey")
 ```
 
-The handler checks, in order: the param is enabled (`ErrPubKeyRotateDisabled`); the account exists and may rekey under decision 4 (`ErrAccountNotRekeyable`); the new key is acceptable (`ErrInvalidNewPubKey`). It then consumes `PubKeyRotateCost` gas, before the proof is decoded, so a tx whose proof fails still pays for the signature verification it caused. Next it checks that the proof is valid for the proof doc defined in decision 2 (`ErrInvalidPubKeyProof`) and runs the registered `PubKeyRotateHooks`. Hooks let modules reject a change that would violate an invariant involving the account's current authentication key. Only after every hook succeeds does the handler set the new pubkey and save the account, which updates `RekeyIndex`. It emits a `change_pubkey` event with attributes `address`, `old_pubkey`, `old_pubkey_address`, `new_pubkey` and `new_pubkey_address`. The pubkeys are the proto JSON of their `Any`, so the event alone is enough to verify signatures made with either key.
+The handler checks, in order: the param is enabled (`ErrPubKeyRotateDisabled`); the account exists and may rekey (`ErrAccountNotRekeyable`); the new key is acceptable (`ErrInvalidNewPubKey`); `rotate_height` is in range (`ErrInvalidRotateHeight`). It then consumes `PubKeyRotateCost` gas, before the proof is decoded, so a tx whose proof fails still pays for the signature verification it caused. Next it checks that the proof is valid for the proof doc (`ErrInvalidPubKeyProof`) and runs the registered `PubKeyRotateHooks`. Hooks let modules reject a change that would violate an invariant involving the account's current authentication key.
+
+A `rotate_height` of `0` resolves to the current height. The handler then stores the rotation in `PendingRotations`, replacing any pending rotation for the account (it looks the old entry up through the account index and removes it before inserting the new one), and emits a `change_pubkey_scheduled` event with attributes `address`, `new_pubkey` and `rotate_height`.
+
+`x/auth` gains an EndBlocker, so apps must add `auth` to `OrderEndBlockers` after `gov` and after any module whose EndBlocker changes state that `PubKeyRotateHooks` check. At the end of block `rotate_height` it removes each rotation scheduled for that height and checks again that the param is enabled, the account may rekey, the new key is still acceptable with the current params, and the hooks succeed, because the state they depend on may have changed since the message was handled. If a check fails, the rotation is dropped and a `change_pubkey_dropped` event with `address`, `new_pubkey` and the error is emitted. Otherwise it executes the rotation. The EndBlocker consumes no gas, so `PubKeyRotateCost` covers writing and removing the pending entry. Disabling the param does not remove pending rotations; they are dropped when they come due.
+
+Executing a rotation sets the new pubkey and saves the account, which updates `RekeyIndex`. It emits a `change_pubkey` event with attributes `address`, `old_pubkey`, `old_pubkey_address`, `new_pubkey` and `new_pubkey_address`. The pubkeys are the proto JSON of their `Any`, so the event alone is enough to verify signatures made with either key.
 
 ### 8. Queries
 
@@ -177,6 +190,8 @@ The handler checks, in order: the param is enabled (`ErrPubKeyRotateDisabled`); 
 service Query {
   // RekeyedAccounts returns the accounts whose current key's natural address is `address`.
   rpc RekeyedAccounts(QueryRekeyedAccountsRequest) returns (QueryRekeyedAccountsResponse);
+  // PendingRotation returns the account's pending rotation, if any.
+  rpc PendingRotation(QueryPendingRotationRequest) returns (QueryPendingRotationResponse);
 }
 ```
 
@@ -188,14 +203,14 @@ Every place that derives an account address from a pubkey must stop doing so:
 
 * `BaseAccount.Validate` drops its `pubkey.Address() == address` check, so a genesis account's stored pubkey need not hash to its address.
 * The default mempool (`types/mempool/signer_extraction_adapter.go`, `types/mempool/sender_nonce.go`) keys senders by `GetSigners()` instead of `sig.PubKey.Address()`. Otherwise a rekeyed account's nonces split across two "senders", and a tx that omits its pubkey dereferences nil.
-* Client signing in `client/tx/tx.go` stops deriving `SignerData.Address` from the pubkey (decision 10).
+* Client signing in `client/tx/tx.go` stops deriving `SignerData.Address` from the pubkey.
 * `x/bank` and `enterprise/group` simulations compare account addresses, rather than pubkeys, when selecting a different account.
 * `enterprise/poa` still derives consensus addresses from consensus keys. When enforcing that operator and consensus keys differ, however, it compares the proposed consensus key with both the operator address and the operator account's stored current pubkey. Its auth rekey hook preserves that invariant when an operator changes its authentication key.
-* `client/v2/autocli/flag/address.go` accepts a pubkey in place of an address only for consensus addresses, which are not accounts and are not affected. Account address flags accept an address or a key name, and a key name resolves to the key's own address. A key name given for the signer, whether through `--from`, a positional argument or a custom signer flag, resolves to the account recorded for the key on the current chain, if any (decision 10), and `--signer-address` overrides it. `server/start.go` derives validator consensus addresses from consensus keys, which this ADR does not affect.
+* `client/v2/autocli/flag/address.go` accepts a pubkey in place of an address only for consensus addresses, which are not accounts and are not affected. Account address flags accept an address or a key name, and a key name resolves to the key's own address. A key name given for the signer, whether through `--from`, a positional argument or a custom signer flag, resolves to the account recorded for the key on the current chain, if any, and `--signer-address` overrides it. `server/start.go` derives validator consensus addresses from consensus keys, which this ADR does not affect.
 
 ### 10. Client
 
-The keyring records rekeys. A keyring `Record` gains `map<string, string> accounts`, mapping a chain ID to the account the key controls on that chain. When `--from <name>` picks the signer, the client uses the entry for its chain ID, or the key's natural address if there is none, so the key signs for the rekeyed account with no extra flags. `Record.GetAddress()`, the keyring's address lookup and key-name resolution for other address arguments keep using the natural address. Once a rotation is committed, `tx auth change-pubkey` removes the old key's entry if it points to the rotated account. If the account's on-chain pubkey is still the new key, it also adds an entry to the new key's record, when that key is in the local keyring and has no entry for the chain yet. `keys set-account <name> <address>` adds it for the current chain by hand, for example after recovering a key from its mnemonic and finding its account with `RekeyedAccounts`.
+The keyring records rekeys. A keyring `Record` gains `map<string, string> accounts`, mapping a chain ID to the account the key controls on that chain. When `--from <name>` picks the signer, the client uses the entry for its chain ID, or the key's natural address if there is none, so the key signs for the rekeyed account with no extra flags. `Record.GetAddress()`, the keyring's address lookup and key-name resolution for other address arguments keep using the natural address. Once the rotation has executed, `tx auth change-pubkey` removes the old key's entry if it points to the rotated account and the account's on-chain pubkey is no longer the old key. If the account's on-chain pubkey is still the new key, it also adds an entry to the new key's record, when that key is in the local keyring and has no entry for the chain yet. If the tx fails, `change-pubkey` reports its error and stops. Otherwise it reads the results of block `rotate_height` once it is committed: it updates the keyring on a `change_pubkey` event for the account whose `new_pubkey` is its key, and reports a `change_pubkey_dropped` event for the account and key, and otherwise reports that its rotation was replaced, all without changing the keyring. When the resolved height is the block that included the tx, as it always is for `0`, this always happens. For a later height it happens only with `--wait`, which polls until the block is committed; without it, the command returns after the tx commits and leaves the keyring unchanged. `keys set-account <name> <address>` adds it for the current chain by hand, for example after recovering a key from its mnemonic and finding its account with `RekeyedAccounts`.
 
 A new `--signer-address` flag overrides the recorded account for one command, for example for a key that controls several accounts. When it is set, the tx factory uses it for `SignerData.Address` and for the account lookup instead of `pubKey.Address()`. `gentx` resolves the signer the same way, using the genesis chain ID, and uses the resolved account for the genesis balance check and as the validator operator address. Without the flag, `--from` uses the recorded account or the natural address. `client/v2` autocli tx commands register the flag too, and also set it as the msg signer, including when the signer is given as a positional argument or custom flag.
 
@@ -204,7 +219,7 @@ An account rekeyed to a multisig spends with the usual multisig flow, with the a
 The CLI adds:
 
 * `tx auth sign-rekey-proof [account-address] [new-pubkey-json] --from <key> [--sign-mode <mode>]`, which writes a single signature JSON over the proof doc. Each member of a multisig new key runs it.
-* `tx auth change-pubkey [account-address] [new-pubkey-json] --proof <file>[,<file>...] --from <current-key>`, which combines multiple proof files into a `MultiSignatureData` and updates the keyring as described above.
+* `tx auth change-pubkey [account-address] [new-pubkey-json] --proof <file>[,<file>...] --from <current-key> [--rotate-height <height>] [--wait]`, which combines multiple proof files into a `MultiSignatureData` and updates the keyring as described above.
 * `keys set-account <name> <address>`, which records the account a key controls on the current chain.
 
 ### Non-goals
@@ -230,10 +245,10 @@ This is state machine breaking. `x/auth` moves from consensus version 7 to 8 wit
 
 Breaks the current assumed relationship between address and pubkey as H(pubkey) = address. This has a couple of consequences.
 
-* Indexers and wallets can no longer derive an account's address from its pubkey. They must check a key's natural account and use `RekeyedAccounts` to find the other accounts it controls, and `change_pubkey` events to know which key was active when (decision 6).
+* Indexers and wallets can no longer derive an account's address from its pubkey. They must check a key's natural account and use `RekeyedAccounts` to find the other accounts it controls, and `change_pubkey` events to know which key was active when.
 * Wallets that support this feature are more complicated. For example, after a rekey, the keyring must record the account on the new key's record for that chain, because the key's natural address is no longer the account.
 * Accounts with zero balance that have rekeyed cannot be pruned automatically.
-* Txs signed by the old key before a rotation can sit in the mempool until they fail at inclusion or expire (decision 5).
+* Txs signed by the old key before a rotation can sit in the mempool until they fail at inclusion or expire.
 
 ### Neutral
 

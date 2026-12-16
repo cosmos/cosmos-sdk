@@ -195,7 +195,7 @@ service Query {
 }
 ```
 
-A wallet that recovers from a mnemonic derives the key's natural address, checks the account at that address, and calls `RekeyedAccounts` to find the accounts at other addresses that the key now controls.
+A wallet that recovers from a mnemonic derives the key's natural address, checks the account at that address, and calls `RekeyedAccounts` to find the accounts at other addresses that the key now controls. `RekeyedAccounts` is for discovery. A wallet should show discovered accounts and require the user to explicitly select one, for example through `keys set-account`, before adopting it or offering it as a funding destination.
 
 ### 9. Remove address-from-pubkey derivations
 
@@ -204,6 +204,7 @@ Every place that derives an account address from a pubkey must stop doing so:
 * `BaseAccount.Validate` drops its `pubkey.Address() == address` check, so a genesis account's stored pubkey need not hash to its address.
 * The default mempool (`types/mempool/signer_extraction_adapter.go`, `types/mempool/sender_nonce.go`) keys senders by `GetSigners()` instead of `sig.PubKey.Address()`. Otherwise a rekeyed account's nonces split across two "senders", and a tx that omits its pubkey dereferences nil.
 * Client signing in `client/tx/tx.go` stops deriving `SignerData.Address` from the pubkey.
+* `SignTx` in `x/auth/client/tx.go`, used by `tx sign` and `tx sign-batch` with `--from`, resolves the signer the same way as `--from` instead of using `pubKey.Address()`, and uses that account for its signer check and its account lookup. Online `sign-batch` fetches the account number and sequence before calling `SignTx`, and uses the same resolved account for that lookup. Otherwise offline signing for a rekeyed account fails with `ErrorInvalidSigner`.
 * `x/bank` and `enterprise/group` simulations compare account addresses, rather than pubkeys, when selecting a different account.
 * `enterprise/poa` still derives consensus addresses from consensus keys. When enforcing that operator and consensus keys differ, however, it compares the proposed consensus key with both the operator address and the operator account's stored current pubkey. Its auth rekey hook preserves that invariant when an operator changes its authentication key.
 * `client/v2/autocli/flag/address.go` accepts a pubkey in place of an address only for consensus addresses, which are not accounts and are not affected. Account address flags accept an address or a key name, and a key name resolves to the key's own address. A key name given for the signer, whether through `--from`, a positional argument or a custom signer flag, resolves to the account recorded for the key on the current chain, if any, and `--signer-address` overrides it. `server/start.go` derives validator consensus addresses from consensus keys, which this ADR does not affect.
@@ -246,9 +247,11 @@ This is state machine breaking. `x/auth` moves from consensus version 7 to 8 wit
 Breaks the current assumed relationship between address and pubkey as H(pubkey) = address. This has a couple of consequences.
 
 * Indexers and wallets can no longer derive an account's address from its pubkey. They must check a key's natural account and use `RekeyedAccounts` to find the other accounts it controls, and `change_pubkey` events to know which key was active when.
+* Off-chain verifiers that accept a signature when `pubkey.Address() == signer`, such as [ADR-036](./adr-036-arbitrary-signature.md) verifiers, accept a key exactly when its natural address is the account, regardless of the account's stored key. So they keep accepting such a key after the account rotates away from it, and reject the account's current key when its natural address differs. A rotation applies only on the chain where it is committed, so control of the same address can differ between chains.
 * Wallets that support this feature are more complicated. For example, after a rekey, the keyring must record the account on the new key's record for that chain, because the key's natural address is no longer the account.
 * Accounts with zero balance that have rekeyed cannot be pruned automatically.
 * Txs signed by the old key before a rotation can sit in the mempool until they fail at inclusion or expire.
+* Rotation does not revoke authz grants, feegrants or the distribution withdraw address set on the account. An account rotated away from a compromised key, or adopted after another holder controlled it, should have these reviewed.
 
 ### Neutral
 

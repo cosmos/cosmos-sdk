@@ -125,7 +125,7 @@ An account can rekey only if all of the following hold, both when `MsgRotatePubK
 
 That excludes gov, group policies and other module-derived accounts. The non-nil rule also excludes accounts that never had a key, such as CosmWasm contract accounts and ibc-go interchain accounts. Those are not `ModuleAccountI` and have a nil stored pubkey, but they can still dispatch messages as themselves (a contract forwarding `Any` or Stargate messages, or an ICA host whose `AllowMessages` includes `MsgRotatePubKey`). Without the rule, such a dispatch could bind the account to an attacker's key, and the attacker could then sign txs for it directly, bypassing the contract logic or controller. Legitimate user signers lose nothing: `SetPubKeyDecorator` stores the signer's pubkey earlier in the same tx, so by the time the handler runs their stored pubkey is set.
 
-`x/authz` refuses to grant `MsgRotatePubKey` and refuses to dispatch it, including under a `GenericAuthorization` created before this feature existed. A grant would let the grantee take over the granter's account.
+`MsgRotatePubKey` must also be the only message in its tx and must run as that tx's top-level message, so the account's current key signed it directly. This rejects bundling it with other messages and dispatching it from gov, group, authz, contracts or an app's own dispatcher. The check lives only in `x/auth`, in an ante decorator and the handler (see the ante handler rule below), so other modules need no changes.
 
 ### 5. Ante handler rule
 
@@ -137,6 +137,8 @@ In `SetPubKeyDecorator`:
 Both checks run under the same conditions as today's address check: only when `simulate` is false and `ctx.IsSigverifyTx()` is true. In simulate mode a nil tx pubkey is replaced with a placeholder secp256k1 key that would not `Equals` a rekeyed account's stored key, so applying the check there would break gas estimation. The checks do run in `CheckTx`, `RecheckTx` and `FinalizeBlock`, because `SetPubKeyDecorator` is not skipped on recheck.
 
 `SigVerificationDecorator` already verifies signatures against the stored pubkey, so it needs no change.
+
+A `RotatePubKeyDecorator` rejects a tx that contains `MsgRotatePubKey` alongside any other message. For a tx whose only message is `MsgRotatePubKey`, it puts a one-time authorization for that message in the context with `ctx.WithValue`. Baseapp runs messages with the context the ante handler returns. The handler requires the authorization to name the message it is handling and not to have been used, and marks it used, so it succeeds only as the tx's top-level message and only once. Otherwise it fails with `ErrRotateNotTopLevel`. A post-handler or anything else that dispatches the message again with the same context finds the authorization used. A nested dispatch, such as a `MsgExec` or a gov proposal executed in an EndBlocker, runs without the value. Apps with a custom ante chain must include the decorator, or every rotation fails.
 
 In simulate mode, `ConsumeTxSizeGasDecorator` sizes each missing signature from the signer's stored pubkey (falling back to the tx pubkey, then to the secp256k1 placeholder), so a gas estimate for an account rekeyed to an ML-DSA-65 key, or to a multisig of them, covers the larger signature. Gas outside simulate mode is unchanged.
 

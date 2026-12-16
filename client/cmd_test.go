@@ -158,18 +158,24 @@ func TestGetClientTxContextLedgerSignMode(t *testing.T) {
 	require.NoError(t, cmd.Flags().Set(flags.FlagFrom, "ledger"))
 	cmd.SetContext(context.WithValue(context.Background(), client.ClientContextKey, &clientCtx))
 
-	stdout := os.Stdout
-	r, w, err := os.Pipe()
+	stdout, stderr := os.Stdout, os.Stderr
+	defer func() { os.Stdout, os.Stderr = stdout, stderr }()
+	outR, outW, err := os.Pipe()
 	require.NoError(t, err)
-	os.Stdout = w
+	errR, errW, err := os.Pipe()
+	require.NoError(t, err)
+	os.Stdout, os.Stderr = outW, errW
 	clientCtx, err = client.GetClientTxContext(cmd)
-	os.Stdout = stdout
 	require.NoError(t, err)
-	require.NoError(t, w.Close())
+	require.NoError(t, outW.Close())
+	require.NoError(t, errW.Close())
 
 	require.Equal(t, flags.SignModeLegacyAminoJSON, clientCtx.SignModeStr)
 	// stdout is left to the command's output, such as a generated or signed tx
-	out, err := io.ReadAll(r)
+	out, err := io.ReadAll(outR)
 	require.NoError(t, err)
 	require.Empty(t, string(out))
+	out, err = io.ReadAll(errR)
+	require.NoError(t, err)
+	require.Contains(t, string(out), "using sign-mode 'amino-json'")
 }

@@ -322,12 +322,20 @@ func encodeCollKey[K, V any, C Collection[K, V]](coll C, key K) ([]byte, error) 
 func getCollIter[K, V any, C Collection[K, V]](ctx context.Context, coll C, prefix, start []byte, reverse bool) (collections.Iterator[K, V], error) {
 	// TODO: maybe can be simplified
 	if reverse {
-		// if we are in reverse mode, we need to increase the start key
-		// to include the start key in the iteration.
-		start = storetypes.PrefixEndBytes(append(prefix, start...))
-		end := prefix
+		// An empty resume key covers the whole prefix. A resume key is included,
+		// but not keys that extend it: PrefixEndBytes(prefix+start) would.
+		var end []byte
+		if len(start) == 0 {
+			end = storetypes.PrefixEndBytes(prefix)
+		} else {
+			// Copy first. InclusiveEndBytes appends 0x00 and must not write into prefix.
+			key := make([]byte, 0, len(prefix)+len(start)+1)
+			key = append(key, prefix...)
+			key = append(key, start...)
+			end = storetypes.InclusiveEndBytes(key)
+		}
 
-		return coll.IterateRaw(ctx, end, start, collections.OrderDescending)
+		return coll.IterateRaw(ctx, prefix, end, collections.OrderDescending)
 	}
 	var end []byte
 	if prefix != nil {

@@ -864,21 +864,59 @@ func DefaultCoinDenomRegex() string {
 // coinDenomRegex returns the current regex string and can be overwritten for custom validation
 var coinDenomRegex = DefaultCoinDenomRegex
 
+// isDefaultDenomRegex is true while denoms are validated with DefaultCoinDenomRegex,
+// which lets ValidateDenom skip the regular expression.
+var isDefaultDenomRegex bool
+
 // SetCoinDenomRegex allows for coin's custom validation by overriding the regular
 // expression string used for denom validation.
 func SetCoinDenomRegex(reFn func() string) {
 	coinDenomRegex = reFn
+	denomRegex := coinDenomRegex()
 
-	reDnm = regexp.MustCompile(fmt.Sprintf(`^%s$`, coinDenomRegex()))
-	reDecCoin = regexp.MustCompile(fmt.Sprintf(`^(%s)%s(%s)$`, reDecAmt, reSpc, coinDenomRegex()))
+	reDnm = regexp.MustCompile(fmt.Sprintf(`^%s$`, denomRegex))
+	reDecCoin = regexp.MustCompile(fmt.Sprintf(`^(%s)%s(%s)$`, reDecAmt, reSpc, denomRegex))
+	isDefaultDenomRegex = denomRegex == reDnmString
 }
 
 // ValidateDenom is the default validation function for Coin.Denom.
 func ValidateDenom(denom string) error {
+	if isDefaultDenomRegex {
+		if !matchesDefaultDenom(denom) {
+			return fmt.Errorf("invalid denom: %s", denom)
+		}
+		return nil
+	}
+
 	if !reDnm.MatchString(denom) {
 		return fmt.Errorf("invalid denom: %s", denom)
 	}
 	return nil
+}
+
+// matchesDefaultDenom reports whether denom matches DefaultCoinDenomRegex: an
+// ASCII letter followed by 2 to 127 ASCII letters, digits, '/', ':', '.', '_'
+// or '-'. Every accepted character is a single byte, so the byte length is the
+// same as the length the regex counts in runes.
+func matchesDefaultDenom(denom string) bool {
+	if len(denom) < 3 || len(denom) > 128 {
+		return false
+	}
+
+	if c := denom[0]; (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') {
+		return false
+	}
+
+	for i := 1; i < len(denom); i++ {
+		switch c := denom[i]; {
+		case 'a' <= c && c <= 'z', 'A' <= c && c <= 'Z', '0' <= c && c <= '9':
+		case c == '/', c == ':', c == '.', c == '_', c == '-':
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // ParseCoinNormalized parses and normalize a cli input for one coin type, returning errors if invalid or on an empty string

@@ -55,6 +55,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
+* (types) [#17221](https://github.com/cosmos/cosmos-sdk/issues/17221) `ValidateDenom` checks denoms against the default denom format without the regular expression while `DefaultCoinDenomRegex` is in use, making denom validation 12-23x faster and `Coins.Validate` about 11x faster. Apps that set a custom regex with `SetCoinDenomRegex` still go through the regex.
 * (blockstm) [#26773](https://github.com/cosmos/cosmos-sdk/pull/26773) Batch copy-on-write B-tree insertions for MVData index updates, reducing allocations and index publication overhead when adding multiple keys.
 * (types) [#26729](https://github.com/cosmos/cosmos-sdk/pull/26729) Memoize `GetConfig`'s "hostname|binary|pid" registry-key fallback, which derived the executable path, hostname, and PID on every call.
 * (store) [#26782](https://github.com/cosmos/cosmos-sdk/pull/26782) Fix a data race in the root multi-store pruning test.

@@ -490,6 +490,9 @@ func (s *QueryTestSuite) TestQueryReadError() {
 	s.store = s.loadStore(db, 0)
 	s.store.Set([]byte("key1"), []byte("first"))
 	version := s.commit()
+	// iavl may serve its newest saved versions from memory; query one old enough to need the DB.
+	s.commit()
+	s.commit()
 	db.getErr = errors.New("read failed")
 
 	s.runQueries([]queryTestCase{

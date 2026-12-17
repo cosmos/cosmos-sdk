@@ -149,13 +149,22 @@ func BroadcastTx(clientCtx client.Context, txf Factory, msgs ...sdk.Msg) error {
 func CalculateGas(
 	clientCtx gogogrpc.ClientConn, txf Factory, msgs ...sdk.Msg,
 ) (*tx.SimulateResponse, uint64, error) {
+	return CalculateGasWithContext(context.Background(), clientCtx, txf, msgs...)
+}
+
+// CalculateGasWithContext is CalculateGas with a caller-provided context for
+// the Simulate RPC. The context can carry cancellation and a deadline; it does
+// not change local transaction construction or the adjusted gas calculation.
+func CalculateGasWithContext(
+	ctx context.Context, clientCtx gogogrpc.ClientConn, txf Factory, msgs ...sdk.Msg,
+) (*tx.SimulateResponse, uint64, error) {
 	txBytes, err := txf.BuildSimTx(msgs...)
 	if err != nil {
 		return nil, 0, err
 	}
 
 	txSvcClient := tx.NewServiceClient(clientCtx)
-	simRes, err := txSvcClient.Simulate(context.Background(), &tx.SimulateRequest{
+	simRes, err := txSvcClient.Simulate(ctx, &tx.SimulateRequest{
 		TxBytes: txBytes,
 	})
 	if err != nil {

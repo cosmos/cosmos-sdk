@@ -184,6 +184,11 @@ func (k Keeper) CancelProposal(ctx context.Context, proposalID uint64, proposer 
 		return err
 	}
 
+	// called after the proposal is deleted, so hooks only get the proposal ID
+	if err := k.Hooks().AfterProposalCancelled(ctx, proposal.Id); err != nil {
+		return err
+	}
+
 	k.Logger(ctx).Info(
 		"proposal is canceled by proposer",
 		"proposal", proposal.Id,

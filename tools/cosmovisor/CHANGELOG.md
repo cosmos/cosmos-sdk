@@ -39,6 +39,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 ### Improvements
 
 * [#23720](https://github.com/cosmos/cosmos-sdk/pull/23720) Get block height from db after node execution fails
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump `github.com/cosmos/cosmos-sdk` from v0.55.0 to v0.55.2 and `google.golang.org/grpc` from v1.85.0 to v1.85.1.
 
 ### Bug Fixes
 

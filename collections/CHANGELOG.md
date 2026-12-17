@@ -31,6 +31,20 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## [Unreleased]
 
+### Improvements
+
+* [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump indirect dependencies.
+
+## [v1.4.1](https://github.com/cosmos/cosmos-sdk/releases/tag/collections%2Fv1.4.1)
+
+### Bug Fixes
+
+* [#25942](https://github.com/cosmos/cosmos-sdk/pull/25942) Handle iterator close errors in the index helpers.
+
+### Dependencies
+
+* Bump the `go` version and patch vulnerable dependencies to match Cosmos SDK v0.55.
+
 ## [v1.4.0](https://github.com/cosmos/cosmos-sdk/releases/tag/collections%2Fv1.4.0)
 
 * Bump minor dependencies and update minimum `go` version to `1.24`.

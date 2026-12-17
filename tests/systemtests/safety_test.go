@@ -5,6 +5,7 @@ package systemtests
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -29,6 +30,118 @@ const (
 	safetyFees         = "--fees=1stake"
 	safetyMsgExec      = "/cosmos.authz.v1beta1.MsgExec"
 )
+
+func TestSafetyOperatorTripAndReset(t *testing.T) {
+	// Scenario:
+	// given a running chain where x/safety has no operator
+	// when gov passes a proposal naming a test key as operator with scope /cosmos.bank.*
+	// then the operator can trip MsgSend, which blocks bank sends (also nested in authz exec),
+	// and resetting it lets the same sends through again.
+	// ModifyGenesisJSON resets the chain, keyring included, so it runs before keys are added
+	systest.Sut.ModifyGenesisJSON(t, safetyShortGovPeriods(t))
+	cli := systest.NewCLIWrapper(t, systest.Sut, systest.Verbose)
+	govAddr := sdk.AccAddress(address.Module("gov")).String()
+
+	operatorAddr := cli.AddKey("safety-operator")
+	senderAddr := cli.AddKey("safety-sender")
+	recipientAddr := cli.AddKey("safety-recipient")
+	strangerAddr := cli.AddKey("safety-stranger")
+	systest.Sut.ModifyGenesisCLI(t,
+		[]string{"genesis", "add-genesis-account", operatorAddr, "10000000stake"},
+		[]string{"genesis", "add-genesis-account", senderAddr, "10000000stake"},
+		[]string{"genesis", "add-genesis-account", strangerAddr, "10000000stake"},
+	)
+	systest.Sut.StartChain(t)
+
+	// default genesis: gov is the authority, no operator, nothing disabled.
+	// The default scope is checked in TestSafetyDefaultGenesisQueries.
+	params := safetyParams(t)
+	require.Equal(t, govAddr, gjson.Get(params, "params.authority").String(), params)
+	require.Empty(t, gjson.Get(params, "params.operator").String(), params)
+	require.Empty(t, safetyDisabledList(t), "disabled list at genesis")
+	require.True(t, safetyIsAllowed(t, safetyMsgSend))
+
+	// no operator yet: the key cannot trip
+	safetyRequireTxRejected(t, cli, "unauthorized", operatorAddr, safetyTrip(operatorAddr, safetyMsgSend))
+
+	// gov names the operator through a proposal
+	newParams := fmt.Sprintf(`{"authority":%q,"operator":%q,"scope":["/cosmos.bank.*"]}`, govAddr, operatorAddr)
+	safetySubmitAndPassProposal(t, cli, "tx", "gov", "submit-proposal",
+		safetyProposalFile(t, safetyUpdateParams(govAddr, newParams), "name safety operator", "grant /cosmos.bank.* scope"),
+		"--from", "node0")
+
+	params = safetyParams(t)
+	require.Equal(t, govAddr, gjson.Get(params, "params.authority").String(), params)
+	require.Equal(t, operatorAddr, gjson.Get(params, "params.operator").String(), params)
+	require.Equal(t, []string{"/cosmos.bank.*"}, safetyStrings(gjson.Get(params, "params.scope")), params)
+
+	// rejections that circuit accepted: empty list, out of scope, unknown,
+	// and a sender that is not the operator
+	safetyRequireTxRejected(t, cli, "pattern list is empty", operatorAddr, safetyTrip(operatorAddr))
+	safetyRequireTxRejected(t, cli, "not covered by operator scope",
+		operatorAddr, safetyTrip(operatorAddr, "/cosmos.staking.v1beta1.MsgDelegate"))
+	safetyRequireTxRejected(t, cli, "matches no registered unprotected msg type",
+		operatorAddr, safetyTrip(operatorAddr, "/cosmos.bank.v1beta1.MsgSnd"))
+	safetyRequireTxRejected(t, cli, "unauthorized", strangerAddr, safetyTrip(strangerAddr, safetyMsgSend))
+	require.Empty(t, safetyDisabledList(t), "failed trips must not change state")
+
+	// set up an authz grant while sends still work, for the nested check below
+	rsp := cli.Run("tx", "authz", "grant", operatorAddr, "send", "--spend-limit", "1000stake", "--from", senderAddr)
+	safetyRequireCommittedOK(t, rsp)
+
+	// operator trips two patterns in one tx
+	txResult := safetyTx(t, cli, operatorAddr, safetyTrip(operatorAddr, safetyMsgSend, safetyMsgMultiSend))
+	require.True(t, gjson.Get(txResult, `events.#(type=="cosmos.safety.v1.EventTrip")`).Exists(), txResult)
+
+	require.Equal(t, []string{safetyMsgMultiSend, safetyMsgSend}, safetyDisabledList(t))
+	require.False(t, safetyIsAllowed(t, safetyMsgSend))
+	require.False(t, safetyIsAllowed(t, safetyMsgMultiSend))
+	require.True(t, safetyIsAllowed(t, "/cosmos.staking.v1beta1.MsgDelegate"))
+	require.True(t, safetyIsAllowed(t, "/cosmos.safety.v1.MsgReset"))
+
+	// the disabled list paginates
+	page := safetyREST(t, "/cosmos/safety/v1/disabled_list?pagination.limit=1&pagination.count_total=true")
+	require.Equal(t, []string{safetyMsgMultiSend}, safetyStrings(gjson.Get(page, "disabled_patterns")), page)
+	require.NotEmpty(t, gjson.Get(page, "pagination.next_key").String(), page)
+	require.Equal(t, int64(2), gjson.Get(page, "pagination.total").Int(), page)
+	page = safetyREST(t, "/cosmos/safety/v1/disabled_list?pagination.limit=1&pagination.offset=1")
+	require.Equal(t, []string{safetyMsgSend}, safetyStrings(gjson.Get(page, "disabled_patterns")), page)
+
+	// tripping an already disabled pattern fails
+	safetyRequireTxRejected(t, cli, "already disabled", operatorAddr, safetyTrip(operatorAddr, safetyMsgSend))
+
+	// a bank send fails in CheckTx and pays no fee
+	senderBalance := cli.QueryBalance(senderAddr, "stake")
+	out, _ := cli.WithRunErrorsIgnored().RunOnly("tx", "bank", "send", senderAddr, recipientAddr, "100stake", safetyFees)
+	safetyRequireCheckTxRejected(t, out, safetyDisabledErr)
+	systest.Sut.AwaitNextBlock(t)
+	require.Equal(t, senderBalance, cli.QueryBalance(senderAddr, "stake"), "rejected tx must not charge fees")
+	require.Zero(t, cli.QueryBalance(recipientAddr, "stake"))
+
+	// the same send wrapped in authz exec is rejected too
+	execFile := safetyGenerateSendTx(t, cli, senderAddr, recipientAddr, "50stake")
+	out, _ = cli.WithRunErrorsIgnored().RunOnly("tx", "authz", "exec", execFile, "--from", operatorAddr, safetyFees)
+	safetyRequireCheckTxRejected(t, out, safetyDisabledErr)
+
+	// the operator cannot reset a pattern that is not disabled, and a stranger cannot reset at all
+	safetyRequireTxRejected(t, cli, "not in disabled list", operatorAddr, safetyReset(operatorAddr, "/cosmos.bank.*"))
+	safetyRequireTxRejected(t, cli, "unauthorized", strangerAddr, safetyReset(strangerAddr, safetyMsgSend))
+
+	// operator resets both patterns in one tx
+	txResult = safetyTx(t, cli, operatorAddr, safetyReset(operatorAddr, safetyMsgSend, safetyMsgMultiSend))
+	require.True(t, gjson.Get(txResult, `events.#(type=="cosmos.safety.v1.EventReset")`).Exists(), txResult)
+	require.Empty(t, safetyDisabledList(t))
+	require.True(t, safetyIsAllowed(t, safetyMsgSend))
+
+	// the send now succeeds, directly and through authz
+	rsp = cli.Run("tx", "bank", "send", senderAddr, recipientAddr, "100stake")
+	safetyRequireCommittedOK(t, rsp)
+	require.Equal(t, int64(100), cli.QueryBalance(recipientAddr, "stake"))
+
+	rsp = cli.Run("tx", "authz", "exec", execFile, "--from", operatorAddr)
+	safetyRequireCommittedOK(t, rsp)
+	require.Equal(t, int64(150), cli.QueryBalance(recipientAddr, "stake"))
+}
 
 func TestSafetyTripAllGovResets(t *testing.T) {
 	// Scenario:
@@ -94,6 +207,74 @@ func TestSafetyTripAllGovResets(t *testing.T) {
 
 	rsp := cli.Run("tx", "bank", "send", "node0", recipientAddr, "100stake")
 	safetyRequireCommittedOK(t, rsp)
+	require.Equal(t, int64(100), cli.QueryBalance(recipientAddr, "stake"))
+}
+
+func TestSafetyAuthzAuthorityResetsUnderWildcard(t *testing.T) {
+	// Scenario:
+	// given a running chain whose x/safety authority acts through an authz grantee
+	// when the operator trips *
+	// then authz exec of a bank send is rejected, the grantee resets * for the
+	// authority through authz exec, and an exact trip of MsgExec closes that path.
+
+	// the authority address goes into genesis, so derive it from a fixed seed
+	// and add the key again after ModifyGenesisJSON resets the keyring
+	systest.Sut.ResetChain(t)
+	cli := systest.NewCLIWrapper(t, systest.Sut, systest.Verbose)
+	authorityAddr := cli.AddKeyFromSeed("safety-authority", testSeed)
+	systest.Sut.ModifyGenesisJSON(t, func(genesis []byte) []byte {
+		genesis, err := sjson.SetBytes(genesis, "app_state.safety.params.authority", authorityAddr)
+		require.NoError(t, err)
+		return genesis
+	})
+	require.Equal(t, authorityAddr, cli.AddKeyFromSeed("safety-authority", testSeed))
+	operatorAddr := cli.AddKey("safety-operator")
+	granteeAddr := cli.AddKey("safety-grantee")
+	recipientAddr := cli.AddKey("safety-recipient")
+	systest.Sut.ModifyGenesisCLI(t,
+		[]string{"genesis", "add-genesis-account", authorityAddr, "10000000stake"},
+		[]string{"genesis", "add-genesis-account", operatorAddr, "10000000stake"},
+		[]string{"genesis", "add-genesis-account", granteeAddr, "10000000stake"},
+	)
+	systest.Sut.StartChain(t)
+
+	// the authority signs directly: it names the operator, then lets the
+	// grantee reset on its behalf
+	newParams := fmt.Sprintf(`{"authority":%q,"operator":%q,"scope":["*"]}`, authorityAddr, operatorAddr)
+	safetyTx(t, cli, authorityAddr, safetyUpdateParams(authorityAddr, newParams))
+	params := safetyParams(t)
+	require.Equal(t, authorityAddr, gjson.Get(params, "params.authority").String(), params)
+	require.Equal(t, operatorAddr, gjson.Get(params, "params.operator").String(), params)
+	safetyRequireCommittedOK(t, cli.Run("tx", "authz", "grant", granteeAddr, "generic",
+		"--msg-type", "/cosmos.safety.v1.MsgReset", "--from", authorityAddr))
+
+	safetyTx(t, cli, operatorAddr, safetyTrip(operatorAddr, "*"))
+	require.True(t, safetyIsAllowed(t, safetyMsgExec))
+	require.False(t, safetyIsAllowed(t, safetyMsgSend))
+
+	// MsgExec runs, but the send inside it is rejected in CheckTx
+	sendFile := safetyGenerateSendTx(t, cli, authorityAddr, recipientAddr, "100stake")
+	out, _ := cli.WithRunErrorsIgnored().RunOnly("tx", "authz", "exec", sendFile, "--from", granteeAddr, safetyFees)
+	safetyRequireCheckTxRejected(t, out, safetyDisabledErr)
+
+	// the grantee resets * for the authority
+	resetFile := safetyUnsignedTx(t, safetyReset(authorityAddr, "*"))
+	safetyRequireCommittedOK(t, cli.Run("tx", "authz", "exec", resetFile, "--from", granteeAddr))
+	require.Empty(t, safetyDisabledList(t))
+
+	// an exact trip of MsgExec, accepted beside *, closes the path until the
+	// operator resets it
+	safetyTx(t, cli, operatorAddr, safetyTrip(operatorAddr, "*", safetyMsgExec))
+	require.False(t, safetyIsAllowed(t, safetyMsgExec))
+	out, _ = cli.WithRunErrorsIgnored().RunOnly("tx", "authz", "exec", resetFile, "--from", granteeAddr, safetyFees)
+	safetyRequireCheckTxRejected(t, out, safetyDisabledErr)
+	require.Equal(t, []string{"*", safetyMsgExec}, safetyDisabledList(t))
+
+	safetyTx(t, cli, operatorAddr, safetyReset(operatorAddr, safetyMsgExec))
+	safetyRequireCommittedOK(t, cli.Run("tx", "authz", "exec", resetFile, "--from", granteeAddr))
+	require.Empty(t, safetyDisabledList(t))
+
+	safetyRequireCommittedOK(t, cli.Run("tx", "bank", "send", authorityAddr, recipientAddr, "100stake"))
 	require.Equal(t, int64(100), cli.QueryBalance(recipientAddr, "stake"))
 }
 
@@ -187,6 +368,41 @@ func safetyCLIIsAllowed(t *testing.T, cli *systest.CLIWrapper, typeURL string) b
 	allowed := gjson.Get(res, "allowed").Bool()
 	require.Equal(t, allowed, gjson.Get(res, "blocked_by").String() == "", res)
 	return allowed
+}
+
+// The default genesis scope is empty, so the operator can do nothing
+// until the authority grants scope.
+func TestSafetyDefaultGenesisQueries(t *testing.T) {
+	// Scenario:
+	// given a running chain with the default x/safety genesis
+	// when the safety queries run
+	// then params show gov as authority, no operator and an empty scope,
+	// the disabled list is empty, every msg is allowed, and the REST
+	// gateway previews what a trip would block.
+	systest.Sut.ResetChain(t)
+	govAddr := sdk.AccAddress(address.Module("gov")).String()
+	systest.Sut.StartChain(t)
+
+	require.Empty(t, safetyDisabledList(t))
+	require.True(t, safetyIsAllowed(t, safetyMsgSend))
+	require.True(t, safetyIsAllowed(t, "/cosmos.gov.v1.MsgVote"))
+
+	params := safetyParams(t)
+	require.Equal(t, govAddr, gjson.Get(params, "params.authority").String(), params)
+	require.Empty(t, gjson.Get(params, "params.operator").String(), params)
+	require.Empty(t, safetyStrings(gjson.Get(params, "params.scope")), "default scope must be empty: %s", params)
+
+	list := safetyREST(t, "/cosmos/safety/v1/disabled_list?pagination.count_total=true")
+	require.Empty(t, safetyStrings(gjson.Get(list, "disabled_patterns")), list)
+	require.Equal(t, int64(0), gjson.Get(list, "pagination.total").Int(), list)
+
+	preview := safetyREST(t, "/cosmos/safety/v1/matching_msgs?pattern="+url.QueryEscape("/cosmos.bank.*"))
+	require.Contains(t, safetyStrings(gjson.Get(preview, "msg_type_urls")), safetyMsgSend, preview)
+
+	// a type URL without its leading slash is rejected, not answered
+	systest.GetRequestWithHeaders(t,
+		systest.Sut.APIAddress()+"/cosmos/safety/v1/is_allowed?msg_type_url="+url.QueryEscape(strings.TrimPrefix(safetyMsgSend, "/")),
+		nil, http.StatusBadRequest)
 }
 
 // safetyREST runs a GET against the node's REST gateway and returns the body.
@@ -306,6 +522,12 @@ func safetyPatternsMsg(typeURL, signerField, signer string, patterns []string) s
 		panic(err)
 	}
 	return string(bz)
+}
+
+// safetyUpdateParams returns a MsgUpdateParams as tx JSON. params is the
+// full params object as JSON.
+func safetyUpdateParams(authority, params string) string {
+	return fmt.Sprintf(`{"@type":"/cosmos.safety.v1.MsgUpdateParams","authority":%q,"params":%s}`, authority, params)
 }
 
 // safetyUnsignedTx writes an unsigned tx with msgs, each given as JSON, to a
@@ -451,4 +673,15 @@ func safetySubmitAndPassProposal(t *testing.T, cli *systest.CLIWrapper, args ...
 	}, safetyVotingPeriod+10*systest.Sut.BlockTime(), systest.Sut.BlockTime(), "proposal %s did not finish voting", proposalID)
 	require.Equal(t, "PROPOSAL_STATUS_PASSED", status, cli.CustomQuery("q", "gov", "proposal", proposalID))
 	return proposalID
+}
+
+// safetyGenerateSendTx writes an unsigned bank send to a file for authz exec.
+func safetyGenerateSendTx(t *testing.T, cli *systest.CLIWrapper, from, to, amount string) string {
+	t.Helper()
+	out := safetyTrimJSON(cli.RunCommandWithArgs("tx", "bank", "send", from, to, amount, "--generate-only", "--chain-id="+cli.ChainID()))
+	require.True(t, gjson.Valid(out), out)
+	require.True(t, strings.Contains(out, safetyMsgSend), out)
+	path := filepath.Join(t.TempDir(), "send.json")
+	require.NoError(t, os.WriteFile(path, []byte(out), 0o600))
+	return path
 }

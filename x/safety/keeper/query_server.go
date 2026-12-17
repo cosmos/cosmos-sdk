@@ -70,3 +70,15 @@ func (q queryServer) IsAllowed(ctx context.Context, req *types.QueryIsAllowedReq
 	}
 	return &types.QueryIsAllowedResponse{Allowed: by == "", BlockedBy: by}, nil
 }
+
+// MatchingMsgs lists the registered msg type URLs that a trip of the pattern
+// would block, sorted.
+func (q queryServer) MatchingMsgs(_ context.Context, req *types.QueryMatchingMsgsRequest) (*types.QueryMatchingMsgsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "empty request")
+	}
+	if err := types.ValidatePattern(req.Pattern); err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+	return &types.QueryMatchingMsgsResponse{MsgTypeUrls: q.k.matchingMsgs(req.Pattern)}, nil
+}

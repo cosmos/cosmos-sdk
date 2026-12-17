@@ -31,6 +31,7 @@ The headline changes in this release are the removal of three legacy surfaces (`
     * [Fee Allocation Migration](#fee-allocation-migration)
 * [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
     * [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
+    * [Continuous Vesting End Time Check](#continuous-vesting-end-time-check)
 
 ## Breaking Changes
 
@@ -333,3 +334,7 @@ Genesis import applies the same trim. `InitGenesis` now compares the imported al
 ### Periodic Vesting Overflow Check
 
 `PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
+
+### Continuous Vesting End Time Check
+
+`MsgCreateVestingAccount` with `delayed` set to false now fails when `end_time` is not after the block time ([#27035](https://github.com/cosmos/cosmos-sdk/pull/27035)). The continuous vesting account starts at the block time, so these messages used to create an account that `ContinuousVestingAccount.Validate` rejects (`vesting start-time cannot be before end-time`). The change affects which txs succeed, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.

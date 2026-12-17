@@ -29,6 +29,7 @@ var (
 	to1Addr    = sdk.AccAddress([]byte("to1__________________"))
 	to2Addr    = sdk.AccAddress([]byte("to2__________________"))
 	to3Addr    = sdk.AccAddress([]byte("to3__________________"))
+	to4Addr    = sdk.AccAddress([]byte("to4__________________"))
 	fooCoin    = sdk.NewInt64Coin("foo", 100)
 	periodCoin = sdk.NewInt64Coin("foo", 20)
 )
@@ -177,11 +178,24 @@ func (s *VestingTestSuite) TestCreateVestingAccount() {
 				fromAddr,
 				to3Addr,
 				sdk.Coins{fooCoin},
-				time.Now().Unix(),
+				time.Now().Add(time.Hour).Unix(),
 				false,
 			),
 			expErr:    false,
 			expErrMsg: "",
+		},
+		"continuous vesting account with end time not after block time": {
+			// The message is rejected before any bank keeper call.
+			preRun: func() {},
+			input: vestingtypes.NewMsgCreateVestingAccount(
+				fromAddr,
+				to4Addr,
+				sdk.Coins{fooCoin},
+				s.ctx.BlockTime().Unix(),
+				false,
+			),
+			expErr:    true,
+			expErrMsg: "must be after the block time",
 		},
 	}
 
@@ -196,6 +210,12 @@ func (s *VestingTestSuite) TestCreateVestingAccount() {
 				s.Require().Contains(err.Error(), tc.expErrMsg)
 			} else {
 				s.Require().NoError(err)
+
+				to, err := s.accountKeeper.AddressCodec().StringToBytes(tc.input.ToAddress)
+				s.Require().NoError(err)
+				acc, ok := s.accountKeeper.GetAccount(s.ctx, to).(authtypes.GenesisAccount)
+				s.Require().True(ok)
+				s.Require().NoError(acc.Validate())
 			}
 		})
 	}

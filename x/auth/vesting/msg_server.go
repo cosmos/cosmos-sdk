@@ -48,6 +48,14 @@ func (s msgServer) CreateVestingAccount(goCtx context.Context, msg *types.MsgCre
 	}
 
 	ctx := sdk.UnwrapSDKContext(goCtx)
+
+	// A continuous vesting account starts at the current block time, and
+	// ContinuousVestingAccount.Validate rejects accounts whose start time is not
+	// before their end time.
+	if !msg.Delayed && msg.EndTime <= ctx.BlockTime().Unix() {
+		return nil, errorsmod.Wrapf(sdkerrors.ErrInvalidRequest, "invalid end time %d, must be after the block time %d for a continuous vesting account", msg.EndTime, ctx.BlockTime().Unix())
+	}
+
 	if err := s.IsSendEnabledCoins(ctx, msg.Amount...); err != nil {
 		return nil, err
 	}

@@ -3,10 +3,13 @@ package network
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 
 	cmtcfg "github.com/cometbft/cometbft/config"
 	"github.com/cometbft/cometbft/node"
@@ -73,6 +76,12 @@ func startInProcess(cfg Config, val *Validator) error {
 	}
 
 	if err := tmNode.Start(); err != nil {
+		// NewNode already started the event bus, the indexer and the proxy
+		// app, and opened the databases. OnStop releases all but the proxy app.
+		tmNode.OnStop()
+		if stopErr := tmNode.ProxyApp().Stop(); stopErr != nil {
+			return errors.Join(err, stopErr)
+		}
 		return err
 	}
 	val.tmNode = tmNode
@@ -94,6 +103,7 @@ func startInProcess(cfg Config, val *Validator) error {
 	ctx := context.Background()
 	ctx, val.cancelFn = context.WithCancel(ctx)
 	val.errGroup, ctx = errgroup.WithContext(ctx)
+	val.serveCtx = ctx
 
 	grpcCfg := val.AppConfig.GRPC
 
@@ -256,4 +266,33 @@ func FreeTCPAddr() (addr, port string, closeFn func() error, err error) {
 	port = fmt.Sprintf("%d", portI)
 	addr = fmt.Sprintf("tcp://0.0.0.0:%s", port)
 	return addr, port, closeFn, err
+}
+
+// freePorts returns n distinct ports that were free when it returned. It
+// holds every listener open until all n ports are picked so no port repeats.
+func freePorts(n int) (ports []string, err error) {
+	closeFns := make([]func() error, 0, n)
+	defer func() {
+		for _, closeFn := range closeFns {
+			err = errors.Join(err, closeFn())
+		}
+	}()
+
+	for range n {
+		_, port, closeFn, err := FreeTCPAddr()
+		if err != nil {
+			return nil, err
+		}
+		closeFns = append(closeFns, closeFn)
+		ports = append(ports, port)
+	}
+
+	return ports, nil
+}
+
+// isAddrInUse reports whether err comes from binding an address that is
+// already taken. CometBFT formats some listen errors with %v, so the message
+// is matched as well.
+func isAddrInUse(err error) bool {
+	return errors.Is(err, syscall.EADDRINUSE) || strings.Contains(err.Error(), "address already in use")
 }

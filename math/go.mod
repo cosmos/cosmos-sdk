@@ -1,6 +1,6 @@
 module cosmossdk.io/math
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/stretchr/testify v1.12.1
@@ -10,7 +10,7 @@ require (
 require (
 	github.com/google/go-cmp v0.7.0 // indirect
 	go.yaml.in/yaml/v2 v2.4.4 // indirect
-	go.yaml.in/yaml/v3 v3.0.5 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 )
 
 // reverted the broken Dec type

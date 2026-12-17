@@ -90,7 +90,7 @@ func collectionsSchemaSnapshot(t *testing.T, app *SimApp) map[string]moduleSchem
 	t.Helper()
 	out := make(map[string]moduleSchemaSnapshot)
 	for _, m := range app.CollectionsModules() {
-		mod, ok := app.ModuleManager.Modules[m.Name].(module.HasConsensusVersion)
+		mod, ok := app.ModuleManager().Modules[m.Name].(module.HasConsensusVersion)
 		require.True(t, ok, "module %s has no ConsensusVersion", m.Name)
 
 		var colls []string

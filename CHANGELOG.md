@@ -46,6 +46,8 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
+* (deps) Bump Go to 1.26.12 and `golang.org/x/net` to v0.64.0 in all modules, fixing GO-2026-7051 and GO-2026-7052.
+
 ### Bug Fixes
 
 ### Deprecated

@@ -46,6 +46,8 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
+* (deps) [#27041](https://github.com/cosmos/cosmos-sdk/pull/27041) Bump CometBFT to v0.40.1.
+
 ### Bug Fixes
 
 ### Deprecated

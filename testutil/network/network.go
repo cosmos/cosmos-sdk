@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -62,30 +63,15 @@ import (
 )
 
 // package-wide network lock to only allow one test network at a time
-var (
-	lock     = new(sync.Mutex)
-	portPool = make(chan string, 200)
-)
+var lock = new(sync.Mutex)
 
-func init() {
-	closeFns := []func() error{}
-	for range 200 {
-		_, port, closeFn, err := FreeTCPAddr()
-		if err != nil {
-			panic(err)
-		}
+// maxStartAttempts bounds how often New retries with fresh ports when a
+// listen address is taken.
+const maxStartAttempts = 5
 
-		portPool <- port
-		closeFns = append(closeFns, closeFn)
-	}
-
-	for _, closeFn := range closeFns {
-		err := closeFn()
-		if err != nil {
-			panic(err)
-		}
-	}
-}
+// pickPorts returns the ports a startup attempt listens on. Tests replace it
+// to hand out a port that is already taken.
+var pickPorts = freePorts
 
 type (
 	// AppConstructor defines a function which accepts a network configuration and
@@ -305,6 +291,7 @@ type (
 		grpc     *grpc.Server
 		grpcWeb  *http.Server
 		errGroup *errgroup.Group
+		serveCtx context.Context // canceled once a gRPC or API server exits
 		cancelFn context.CancelFunc
 	}
 
@@ -362,6 +349,48 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 	l.Log("acquiring test network lock")
 	lock.Lock()
 
+	// Ports are picked before the nodes bind them, so a process running in
+	// parallel can take one in between. Retry with fresh ports when that
+	// happens. Each attempt appends the validator accounts to the genesis
+	// state, so every retry starts again from the caller's genesis state.
+	genesisState := maps.Clone(cfg.GenesisState)
+	for attempt := 1; ; attempt++ {
+		network, err := startNetwork(l, baseDir, cfg)
+		if err == nil {
+			// Ensure we cleanup in case any test was abruptly halted (e.g. SIGINT) as any
+			// defer in a test would not be called.
+			trapSignal(network.Cleanup)
+			return network, nil
+		}
+
+		if !isAddrInUse(err) || attempt == maxStartAttempts {
+			lock.Unlock()
+			return nil, err
+		}
+
+		l.Logf("test network listen address taken (attempt %d of %d), retrying with fresh ports: %v\n",
+			attempt, maxStartAttempts, err)
+
+		for i := range cfg.NumValidators {
+			if err := os.RemoveAll(filepath.Join(baseDir, fmt.Sprintf("node%d", i))); err != nil {
+				lock.Unlock()
+				return nil, err
+			}
+		}
+		if err := os.RemoveAll(filepath.Join(baseDir, "gentxs")); err != nil {
+			lock.Unlock()
+			return nil, err
+		}
+
+		clear(cfg.GenesisState)
+		maps.Copy(cfg.GenesisState, genesisState)
+	}
+}
+
+// startNetwork makes one attempt to create and start the network. On error it
+// stops whatever it already started, and the returned error includes the
+// errors of the validators' gRPC and API servers.
+func startNetwork(l Logger, baseDir string, cfg Config) (_ *Network, err error) {
 	network := &Network{
 		Logger:     l,
 		BaseDir:    baseDir,
@@ -369,7 +398,25 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		Config:     cfg,
 	}
 
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, network.stopValidators())
+		}
+	}()
+
 	l.Logf("preparing test network with chain-id \"%s\"\n", cfg.ChainID)
+
+	// validator 0 takes the API, RPC and gRPC ports, and every validator
+	// takes a proxy and a P2P port
+	ports, err := pickPorts(3 + 2*cfg.NumValidators)
+	if err != nil {
+		return nil, err
+	}
+	nextPort := func() string {
+		port := ports[0]
+		ports = ports[1:]
+		return port
+	}
 
 	monikers := make([]string, cfg.NumValidators)
 	nodeIDs := make([]string, cfg.NumValidators)
@@ -408,10 +455,7 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 			if cfg.APIAddress != "" {
 				apiListenAddr = cfg.APIAddress
 			} else {
-				if len(portPool) == 0 {
-					return nil, fmt.Errorf("failed to get port for API server")
-				}
-				port := <-portPool
+				port := nextPort()
 				apiListenAddr = fmt.Sprintf("tcp://0.0.0.0:%s", port)
 			}
 
@@ -425,20 +469,14 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 			if cfg.RPCAddress != "" {
 				cmtCfg.RPC.ListenAddress = cfg.RPCAddress
 			} else {
-				if len(portPool) == 0 {
-					return nil, fmt.Errorf("failed to get port for RPC server")
-				}
-				port := <-portPool
+				port := nextPort()
 				cmtCfg.RPC.ListenAddress = fmt.Sprintf("tcp://0.0.0.0:%s", port)
 			}
 
 			if cfg.GRPCAddress != "" {
 				appCfg.GRPC.Address = cfg.GRPCAddress
 			} else {
-				if len(portPool) == 0 {
-					return nil, fmt.Errorf("failed to get port for GRPC server")
-				}
-				port := <-portPool
+				port := nextPort()
 				appCfg.GRPC.Address = fmt.Sprintf("0.0.0.0:%s", port)
 			}
 			appCfg.GRPC.Enable = true
@@ -471,17 +509,11 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		cmtCfg.Moniker = nodeDirName
 		monikers[i] = nodeDirName
 
-		if len(portPool) == 0 {
-			return nil, fmt.Errorf("failed to get port for Proxy server")
-		}
-		port := <-portPool
+		port := nextPort()
 		proxyAddr := fmt.Sprintf("tcp://0.0.0.0:%s", port)
 		cmtCfg.ProxyApp = proxyAddr
 
-		if len(portPool) == 0 {
-			return nil, fmt.Errorf("failed to get port for Proxy server")
-		}
-		port = <-portPool
+		port = nextPort()
 		p2pAddr := fmt.Sprintf("tcp://0.0.0.0:%s", port)
 		cmtCfg.P2P.ListenAddress = p2pAddr
 		cmtCfg.P2P.AddrBookStrict = false
@@ -639,7 +671,7 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		}
 	}
 
-	err := initGenFiles(cfg, genAccounts, genBalances, genFiles)
+	err = initGenFiles(cfg, genAccounts, genBalances, genFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -661,11 +693,15 @@ func New(l Logger, baseDir string, cfg Config) (*Network, error) {
 		return nil, err
 	}
 
-	l.Log("started test network at height:", height)
+	// The gRPC and API servers listen in goroutines. LatestHeight waits at
+	// least a second, which gives a server that could not listen time to exit.
+	for idx, v := range network.Validators {
+		if v.serveCtx.Err() != nil {
+			return nil, fmt.Errorf("validator %d gRPC or API server exited during startup", idx)
+		}
+	}
 
-	// Ensure we cleanup in case any test was abruptly halted (e.g. SIGINT) as any
-	// defer in a test would not be called.
-	trapSignal(network.Cleanup)
+	l.Log("started test network at height:", height)
 
 	return network, nil
 }
@@ -823,13 +859,39 @@ func (n *Network) Cleanup() {
 
 	n.Logger.Log("cleaning up test network...")
 
+	if err := n.stopValidators(); err != nil {
+		n.Logger.Log("unexpected error waiting for validator gRPC and API processes to exit", "err", err)
+	}
+
+	time.Sleep(100 * time.Millisecond)
+
+	if n.Config.CleanupDir {
+		_ = os.RemoveAll(n.BaseDir)
+	}
+
+	n.Logger.Log("finished cleaning up test network")
+}
+
+// stopValidators stops the CometBFT node, the gRPC and API servers and the
+// application of every validator that started them, and returns the errors
+// the gRPC and API servers exited with.
+func (n *Network) stopValidators() error {
+	var serveErrs []error
 	for _, v := range n.Validators {
+		if v == nil {
+			continue
+		}
+
 		// cancel the validator's context which will signal to the gRPC and API
 		// goroutines that they should gracefully exit.
-		v.cancelFn()
+		if v.cancelFn != nil {
+			v.cancelFn()
+		}
 
-		if err := v.errGroup.Wait(); err != nil {
-			n.Logger.Log("unexpected error waiting for validator gRPC and API processes to exit", "err", err)
+		if v.errGroup != nil {
+			if err := v.errGroup.Wait(); err != nil {
+				serveErrs = append(serveErrs, err)
+			}
 		}
 
 		if v.tmNode != nil && v.tmNode.IsRunning() {
@@ -849,13 +911,7 @@ func (n *Network) Cleanup() {
 		}
 	}
 
-	time.Sleep(100 * time.Millisecond)
-
-	if n.Config.CleanupDir {
-		_ = os.RemoveAll(n.BaseDir)
-	}
-
-	n.Logger.Log("finished cleaning up test network")
+	return errors.Join(serveErrs...)
 }
 
 // printMnemonic prints a provided mnemonic seed phrase on a network logger

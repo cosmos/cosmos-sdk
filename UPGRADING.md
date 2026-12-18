@@ -29,10 +29,13 @@ The headline changes in this release are the removal of three legacy surfaces (`
     * [Fee Allowance Queue Migration](#fee-allowance-queue-migration)
 * [enterprise/poa (unreleased)](#enterprisepoa-unreleased)
     * [Fee Allocation Migration](#fee-allocation-migration)
+    * [Operator Key Check and Auth Hook](#operator-key-check-and-auth-hook)
 * [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
     * [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
 * [x/auth (unreleased)](#xauth-unreleased)
     * [Stored Pubkey Check](#stored-pubkey-check)
+    * [Pubkey Rotation](#pubkey-rotation)
+    * [Clients: Recorded Accounts and --signer-address](#clients-recorded-accounts-and---signer-address)
 
 ## Breaking Changes
 
@@ -330,6 +333,14 @@ return app.ModuleManager.RunMigrations(ctx, app.configurator, fromVM)
 
 Genesis import applies the same trim. `InitGenesis` now compares the imported allocated fees with the poa module balance, so bank's genesis must run before poa's (`SetOrderInitGenesis`). Rounding in v1.x leaves at most `1e-18` per validator per denom above the balance. An excess within that limit (the number of exported validators × `1e-18`, per denom) is trimmed; anything larger, including allocations imported before bank has funded the module, fails `InitGenesis` with `ErrInvalidAllocatedFees`.
 
+### Operator Key Check and Auth Hook
+
+With x/auth pubkey rotation ([ADR-034](docs/architecture/adr-034-account-rekeying.md)), an operator account's key need not hash to its address. `Keeper.ValidateOperatorAndConsensusPubKeyDifferent` now takes a `context.Context` first and also rejects a consensus key equal to the operator account's stored pubkey, so the poa `AccountKeeper` interface requires `GetAccount`. Register the poa auth hook so an operator can't rotate its account to its consensus key:
+
+```go
+app.AccountKeeper.SetPubKeyRotateHooks(app.POAKeeper.NewAuthHooks())
+```
+
 ## x/auth/vesting (unreleased)
 
 ### Periodic Vesting Overflow Check
@@ -343,3 +354,26 @@ Genesis import applies the same trim. `InitGenesis` now compares the imported al
 `SetPubKeyDecorator` now checks a tx pubkey against the signer's stored pubkey when one is set, and only checks that it hashes to the signer address when none is set ([ADR-034](docs/architecture/adr-034-account-rekeying.md)). An existing account whose stored pubkey doesn't hash to its address (possible through `BaseAccount.SetPubKey` or `AccountKeeper.SetAccount`) used to reject every tx that carried its pubkey, and now accepts txs signed by that stored key. A tx that carries a pubkey differing from the stored one now fails in `SetPubKeyDecorator` with `ErrInvalidPubKey`, including on `RecheckTx`, rather than at signature verification. This is state machine breaking, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed.
 
 Custom `SignerExtractionAdapter`s and mempools that derive the sender from `sig.PubKey.Address()` should use `GetSigners()` instead, as `DefaultSignerExtractionAdapter` now does: the pubkey may be omitted or hash to another address.
+
+### Pubkey Rotation
+
+`MsgRotatePubKey` replaces an account's pubkey while keeping its address ([ADR-034](docs/architecture/adr-034-account-rekeying.md)). The x/auth consensus version goes from 7 to 8. `Migrate7to8` runs through `RunMigrations` in your upgrade handler: it sets the new `pub_key_rotation_enabled` param to `false` and `pub_key_rotation_cost` to `50000`, and backfills the `RekeyIndex` with every account whose stored pubkey doesn't hash to its address. Rotation stays off until governance enables it with `MsgUpdateParams`.
+
+Apps using `ante.NewAnteHandler` need no change. A custom ante chain must add `RotatePubKeyDecorator`, or every rotation fails with `ErrRotateNotTopLevel`. Pass it the sign mode handler and the `SigGasConsumer` the chain verifies signatures with, so rotation proofs are charged and verified like tx signatures; both decorators use `DefaultSigVerificationGasConsumer` for a nil consumer:
+
+```go
+ante.NewValidateBasicDecorator(),
+ante.NewRotatePubKeyDecorator(options.SignModeHandler, options.SigGasConsumer),
+...
+ante.NewSigGasConsumeDecorator(options.AccountKeeper, options.SigGasConsumer),
+```
+
+If your `SigGasConsumer` rejects some key types that `DefaultSigVerificationGasConsumer` accepts, reject them for rotation too with the `keeper.WithRekeyPubKeyCheck` option, or an account could rotate to a key it can never sign with. Modules that keep invariants on an account's key can register `PubKeyRotateHooks` with `AccountKeeper.SetPubKeyRotateHooks` (or provide them with depinject).
+
+Indexers and wallets can no longer derive an account's address from its pubkey. Use `RekeyedAccounts` to find the accounts a key controls besides its natural address, and `EventRotatePubKey` for the key history.
+
+### Clients: Recorded Accounts and --signer-address
+
+A keyring `Record` has a new `accounts` map from chain ID to the account its key controls there. `--from <key>` (and `--multisig`, `multisign`, `gentx` and AutoCLI signer arguments) signs for the account recorded for the current chain ID, else for the key's own address. `tx auth rotate-pubkey` updates the records after a rotation commits, `keys set-account <name> <address>` sets one by hand, and `--signer-address` overrides it for one command. Resolution needs the chain ID, so set it with `--chain-id` or `client.toml`. Third-party keyrings implement `keyring.AccountRecorder` to support recording; without it, use `--signer-address`.
+
+Client code that builds `SignerData` or looks up the signer's account from `pubKey.Address()` should use `client.Context.SignerAccount` (or `Factory.WithSignerAddress`) instead.

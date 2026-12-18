@@ -38,6 +38,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
+* (autocli) [ADR-034](../../docs/architecture/adr-034-account-rekeying.md) Register `--signer-address` on tx commands and set the signer field to the `--from` account, so a key name given as a positional or custom-flag signer resolves to the account recorded for the key on the chain.
 * (deps) [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump `github.com/cockroachdb/errors` from v1.13.0 to v1.14.0 and `google.golang.org/grpc` from v1.84.0 to v1.85.1.
 
 ### Bug Fixes

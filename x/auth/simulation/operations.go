@@ -12,6 +12,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
+	simtestutil "github.com/cosmos/cosmos-sdk/testutil/sims"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	simtypes "github.com/cosmos/cosmos-sdk/types/simulation"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
@@ -24,6 +25,12 @@ const (
 	OpWeightMsgRotatePubKey = "op_weight_msg_rotate_pub_key"
 
 	DefaultWeightMsgRotatePubKey = 10
+
+	// rotateTxGas is the gas limit of the simulated rotation tx. A rotation
+	// from one ML-DSA-65 key to another carries two pubkeys and two signatures,
+	// about 11 kB, so at the highest simulated TxSizeCostPerByte (1000) its tx
+	// size gas alone exceeds simtestutil.DefaultGenTxGas.
+	rotateTxGas = 2 * simtestutil.DefaultGenTxGas
 )
 
 // AccountKeeper defines the account keeper methods used by the auth
@@ -122,21 +129,17 @@ func SimulateMsgRotatePubKey(txGen client.TxConfig, ak AccountKeeper, genKey fun
 			return noOp("unable to sign proof", err)
 		}
 
-		opMsg, futureOps, err := simulation.GenAndDeliverTx(simulation.OperationInput{
-			R:             r,
-			App:           app,
-			TxGen:         txGen,
-			Msg:           &types.MsgRotatePubKey{Address: simAccount.AddressBech32, NewPubKey: newPkAny, Proof: proof},
-			Context:       ctx,
-			SimAccount:    simAccount,
-			AccountKeeper: ak,
-			ModuleName:    types.ModuleName,
-		}, nil)
+		msg := &types.MsgRotatePubKey{Address: simAccount.AddressBech32, NewPubKey: newPkAny, Proof: proof}
+		tx, err := simtestutil.GenSignedMockTx(r, txGen, []sdk.Msg{msg}, nil, rotateTxGas, ctx.ChainID(),
+			[]uint64{acc.GetAccountNumber()}, []uint64{acc.GetSequence()}, simAccount.PrivKey)
 		if err != nil {
-			return opMsg, futureOps, err
+			return noOp("unable to generate mock tx", err)
+		}
+		if _, _, err := app.SimDeliver(txGen.TxEncoder(), tx); err != nil {
+			return noOp("unable to deliver tx", err)
 		}
 		accs[idx].PrivKey = newPriv
 		accs[idx].PubKey = newPriv.PubKey()
-		return opMsg, futureOps, nil
+		return simtypes.NewOperationMsg(msg, true, ""), nil, nil
 	}
 }

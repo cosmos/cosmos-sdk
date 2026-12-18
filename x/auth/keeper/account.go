@@ -41,7 +41,50 @@ func (ak AccountKeeper) GetAccount(ctx context.Context, addr sdk.AccAddress) sdk
 	if err != nil && !errors.Is(err, collections.ErrNotFound) {
 		panic(err)
 	}
+	if acc != nil {
+		ak.withSequence(ctx, acc)
+	}
 	return acc
+}
+
+// IncrementSequence advances acc's sequence. An account whose pubkey is over
+// 256 bytes, such as an ML-DSA-65 one, keeps it in Sequences, so a tx doesn't
+// rewrite the whole account; its sequence is the higher of the two, as
+// SetAccount still writes the account's.
+func (ak AccountKeeper) IncrementSequence(ctx context.Context, acc sdk.AccountI) error {
+	seq := acc.GetSequence() + 1
+	if hasLargePubKey(acc) {
+		return ak.Sequences.Set(ctx, acc.GetAddress(), seq)
+	}
+	if err := acc.SetSequence(seq); err != nil {
+		return err
+	}
+	ak.SetAccount(ctx, acc)
+	return nil
+}
+
+func hasLargePubKey(acc sdk.AccountI) bool {
+	pk := acc.GetPubKey()
+	return pk != nil && len(pk.Bytes()) > 256
+}
+
+// withSequence gives acc the sequence IncrementSequence keeps in Sequences.
+func (ak AccountKeeper) withSequence(ctx context.Context, acc sdk.AccountI) {
+	if !hasLargePubKey(acc) {
+		return
+	}
+	seq, err := ak.Sequences.Get(ctx, acc.GetAddress())
+	if errors.Is(err, collections.ErrNotFound) {
+		return
+	}
+	if err != nil {
+		panic(err)
+	}
+	if seq > acc.GetSequence() {
+		if err := acc.SetSequence(seq); err != nil {
+			panic(err)
+		}
+	}
 }
 
 // GetAllAccounts returns all accounts in the accountKeeper.
@@ -69,12 +112,18 @@ func (ak AccountKeeper) RemoveAccount(ctx context.Context, acc sdk.AccountI) {
 	if err != nil {
 		panic(err)
 	}
+	if hasLargePubKey(acc) {
+		if err := ak.Sequences.Remove(ctx, acc.GetAddress()); err != nil {
+			panic(err)
+		}
+	}
 }
 
 // IterateAccounts iterates over all the stored accounts and performs a callback function.
 // Stops iteration when callback returns true.
 func (ak AccountKeeper) IterateAccounts(ctx context.Context, cb func(account sdk.AccountI) (stop bool)) {
 	err := ak.Accounts.Walk(ctx, nil, func(_ sdk.AccAddress, value sdk.AccountI) (bool, error) {
+		ak.withSequence(ctx, value)
 		return cb(value), nil
 	})
 	if err != nil {

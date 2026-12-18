@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-
 	"cosmossdk.io/collections"
 
 	"github.com/cosmos/cosmos-sdk/codec"

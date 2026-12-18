@@ -117,7 +117,8 @@ are required.`,
 				return err
 			}
 			signBytes, err := clientCtx.TxConfig.SignModeHandler().GetSignBytes(
-				clientCtx.GetCmdContextWithFallback(), signingv1beta1.SignMode(signMode), signerData, txData)
+				clientCtx.GetCmdContextWithFallback(), signingv1beta1.SignMode(signMode), signerData, txData,
+			)
 			if err != nil {
 				return err
 			}

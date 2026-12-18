@@ -2,6 +2,7 @@ package ante
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -526,6 +527,12 @@ func (isd IncrementSequenceDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 
 	for _, signer := range signers {
 		acc := isd.ak.GetAccount(ctx, signer)
+		if sk, ok := isd.ak.(sequenceKeeper); ok {
+			if err := sk.IncrementSequence(ctx, acc); err != nil {
+				return ctx, err
+			}
+			continue
+		}
 		if err := acc.SetSequence(acc.GetSequence() + 1); err != nil {
 			panic(err)
 		}
@@ -534,6 +541,11 @@ func (isd IncrementSequenceDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 	}
 
 	return next(ctx, tx, simulate)
+}
+
+// sequenceKeeper is an AccountKeeper that advances sequences itself.
+type sequenceKeeper interface {
+	IncrementSequence(ctx context.Context, acc sdk.AccountI) error
 }
 
 // ValidateSigCountDecorator takes in Params and returns errors if there are too many signatures in the tx for the given params

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 
-	abci "github.com/cometbft/cometbft/abci/types"
 
 	"cosmossdk.io/collections"
 
@@ -227,7 +226,7 @@ func (suite *KeeperTestSuite) TestRotatePubKey() {
 	var event *types.EventRotatePubKey
 	for _, e := range suite.ctx.EventManager().ABCIEvents() {
 		if e.Type == "cosmos.auth.v1beta1.EventRotatePubKey" {
-			msg, err := sdk.ParseTypedEvent(abci.Event(e))
+			msg, err := sdk.ParseTypedEvent(e)
 			suite.Require().NoError(err)
 			event = msg.(*types.EventRotatePubKey)
 		}

@@ -74,6 +74,7 @@ func (s *E2ETestSuite) SetupSuite() {
 		val.Address,
 		val.ValAddress,
 		unbondingAmount,
+		fmt.Sprintf("--%s=%d", flags.FlagGas, 300000),
 		fmt.Sprintf("--%s=%s", flags.FlagBroadcastMode, flags.BroadcastSync),
 	)
 	s.Require().NoError(err)
@@ -87,6 +88,7 @@ func (s *E2ETestSuite) SetupSuite() {
 		val.Address,
 		val.ValAddress,
 		unbondingAmount,
+		fmt.Sprintf("--%s=%d", flags.FlagGas, 300000),
 		fmt.Sprintf("--%s=%s", flags.FlagBroadcastMode, flags.BroadcastSync),
 	)
 	s.Require().NoError(err)

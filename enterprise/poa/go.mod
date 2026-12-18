@@ -1,6 +1,6 @@
 module github.com/cosmos/cosmos-sdk/enterprise/poa
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cosmossdk.io/api v1.1.0

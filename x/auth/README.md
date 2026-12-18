@@ -22,6 +22,7 @@ This module is used in the Cosmos Hub.
 * [State](#state)
     * [Accounts](#accounts)
 * [AnteHandlers](#antehandlers)
+* [Pubkey Rotation](#pubkey-rotation)
 * [Keepers](#keepers)
     * [Account Keeper](#account-keeper)
 * [Parameters](#parameters)
@@ -159,6 +160,8 @@ The auth module provides `AnteDecorator`s that are recursively chained together 
 
 * `ValidateBasicDecorator`: Calls `tx.ValidateBasic` and returns any non-nil error.
 
+* `RotatePubKeyDecorator`: Rejects a `MsgRotatePubKey` bundled with other messages or in an unordered tx, and authorizes a sole top-level `MsgRotatePubKey` to run once (see [Pubkey Rotation](#pubkey-rotation)).
+
 * `TxTimeoutHeightDecorator`: Check for a `tx` height timeout.
 
 * `ValidateMemoDecorator`: Validates `tx` memo with application parameters and returns any non-nil error.
@@ -167,7 +170,7 @@ The auth module provides `AnteDecorator`s that are recursively chained together 
 
 * `DeductFeeDecorator`: Deducts the `FeeAmount` from first signer of the `tx`. If the `x/feegrant` module is enabled and a fee granter is set, it deducts fees from the fee granter account.
 
-* `SetPubKeyDecorator`: Sets the pubkey from a `tx`'s signers that does not already have its corresponding pubkey saved in the state machine and in the current context.
+* `SetPubKeyDecorator`: Sets the pubkey from a `tx`'s signers that does not already have its corresponding pubkey saved in the state machine and in the current context. A pubkey must hash to its signer's address when none is stored, and must equal the stored pubkey otherwise.
 
 * `ValidateSigCountDecorator`: Validates the number of signatures in `tx` based on app-parameters.
 
@@ -176,6 +179,47 @@ The auth module provides `AnteDecorator`s that are recursively chained together 
 * `SigVerificationDecorator`: Verifies all signatures are valid. This requires pubkeys to be set in context for all signers as part of `SetPubKeyDecorator`.
 
 * `IncrementSequenceDecorator`: Increments the account sequence for each signer to prevent replay attacks.
+
+## Pubkey Rotation
+
+An account can replace its pubkey while keeping its address, as specified in [ADR 034](https://github.com/cosmos/cosmos-sdk/blob/main/docs/architecture/adr-034-account-rekeying.md). Signatures are verified against the stored pubkey, so the new key need not hash to the address. Rotation is disabled until governance sets the `PubKeyRotationEnabled` param.
+
+### MsgRotatePubKey
+
+```protobuf
+message MsgRotatePubKey {
+  string              address     = 1;
+  google.protobuf.Any new_pub_key = 2;
+  // proof is the proto encoding of cosmos.tx.signing.v1beta1.SignatureDescriptor.Data.
+  bytes               proof       = 3;
+}
+```
+
+The message is signed by the account's current key and must be the only message of an ordered tx, run at the top level: it fails if bundled with other messages, sent unordered, or dispatched by another module (gov, group, authz, contracts).
+
+`proof` is the new key's signature over a `RotatePubKeyProofDoc` holding the chain ID, the account's number and address, the new pubkey, and the sequence the rotation tx is signed with. The doc is signed like a tx containing it as its only message, with an empty fee and no signer infos, in any sign mode the chain supports, so a proof is valid only until the account's next ordered tx. For a multisig new key, `proof` is a `MultiSignatureData` of its members' signatures that meets the threshold.
+
+The new key may be a `secp256k1`, `secp256r1`, `ed25519` or `mldsa65` key, or a multisig of those (except `secp256r1`) nested at most 2 levels deep with at most 32 subkeys per multisig and at most `TxSigLimit` keys. It must differ from the current key. Module accounts and accounts without a stored pubkey can't rotate.
+
+The handler charges `PubKeyRotationCost` gas, then charges and verifies the proof like a tx signature, runs the registered `PubKeyRotateHooks`, and stores the new key. The account keeps its type, number and sequence.
+
+### Events
+
+Each rotation emits a typed `cosmos.auth.v1beta1.EventRotatePubKey`:
+
+| Attribute           | Description                                |
+| ------------------- | ------------------------------------------ |
+| address             | the rotated account                        |
+| old_pub_key         | the replaced pubkey                        |
+| old_pub_key_address | the natural address of the replaced pubkey |
+| new_pub_key         | the new pubkey                             |
+| new_pub_key_address | the natural address of the new pubkey      |
+
+Past keys are not kept in state, so indexers track key history from these events.
+
+### Rekeyed Accounts
+
+The `RekeyIndex` maps the natural address of each account's stored pubkey to the account, for accounts whose pubkey doesn't hash to their address. The `RekeyedAccounts` query lists the accounts a key controls besides its natural address, for example to find an account after recovering its key from a mnemonic.
 
 ## Keepers
 
@@ -238,6 +282,10 @@ The auth module contains the following parameters:
 | TxSizeCostPerByte      |      uint64     | 10      |
 | SigVerifyCostED25519   |      uint64     | 590     |
 | SigVerifyCostSecp256k1 |      uint64     | 1000    |
+| PubKeyRotationEnabled  |      bool       | false   |
+| PubKeyRotationCost     |      uint64     | 50000   |
+
+`PubKeyRotationEnabled` gates `MsgRotatePubKey` and defaults to `false`. `PubKeyRotationCost` is the gas charged per rotation on top of the tx's usual gas, and must be non-zero.
 
 ## Client
 
@@ -402,6 +450,30 @@ tx_sig_limit: "7"
 tx_size_cost_per_byte: "10"
 ```
 
+#### rekeyed-accounts
+
+The `rekeyed-accounts` command lists the accounts whose current pubkey's natural address is the given address.
+
+```bash
+simd query auth rekeyed-accounts [address] [flags]
+```
+
+Example:
+
+```bash
+simd query auth rekeyed-accounts cosmos1...
+```
+
+Example Output:
+
+```bash
+accounts:
+- cosmos1...
+pagination:
+  next_key: null
+  total: "0"
+```
+
 ### Transactions
 
 The `auth` module supports transactions commands to help you with signing and more. Compared to other modules you can access directly the `auth` module transactions commands using the only `tx` command.
@@ -503,6 +575,24 @@ simd tx broadcast tx.signed.json
 
 More information about the `broadcast` command can be found running `simd tx broadcast --help`.
 
+
+#### `sign-rotate-proof`
+
+The `sign-rotate-proof` command signs the proof of possession for rotating an account to a new pubkey. The `--from` key must be the new key or, for a multisig new key, one of its members; each member runs the command. The account number and sequence are queried unless set with `--account-number` and `--sequence`, which `--offline` requires. Ledger keys sign in `amino-json` mode.
+
+```bash
+simd tx auth sign-rotate-proof [account-address] [new-pubkey-json] --from <new-key> [--sign-mode <mode>] [--sequence <n>] > proof.json
+```
+
+#### `rotate-pubkey`
+
+The `rotate-pubkey` command sends a `MsgRotatePubKey` signed by the account's current key. `--proof` takes the `sign-rotate-proof` outputs, comma separated; for a multisig new key they are combined into one multisignature.
+
+```bash
+simd tx auth rotate-pubkey [account-address] [new-pubkey-json] --proof proof1.json,proof2.json --from <current-key>
+```
+
+The command broadcasts in sync mode and waits for the tx to commit. If it fails, the keyring is unchanged. Otherwise the keyring stops recording the account on the `--from` key if the account's pubkey is no longer that key, and records it on the new key, if the new key is in the keyring and has no account recorded for the chain. `--from <new-key>` then signs for the rotated account on that chain. `simd keys set-account <name> <address>` records an account by hand, for example after recovering a key from its mnemonic and finding its account with `rekeyed-accounts`, and `--signer-address` overrides the recorded account for one command.
 
 ### gRPC
 
@@ -713,4 +803,12 @@ The `params` endpoint allows users to query the current auth parameters.
 
 ```bash
 /cosmos/auth/v1beta1/params
+```
+
+#### RekeyedAccounts
+
+The `rekeyed_accounts` endpoint lists the accounts whose current pubkey's natural address is the given address (gRPC `cosmos.auth.v1beta1.Query/RekeyedAccounts`).
+
+```bash
+/cosmos/auth/v1beta1/rekeyed_accounts/{address}
 ```

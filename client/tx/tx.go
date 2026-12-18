@@ -71,19 +71,31 @@ func GenerateOrBroadcastTxWithFactory(clientCtx client.Context, txf Factory, msg
 // given set of messages. It will also simulate gas requirements if necessary.
 // It will return an error upon failure.
 func BroadcastTx(clientCtx client.Context, txf Factory, msgs ...sdk.Msg) error {
+	res, err := SignAndBroadcastTx(clientCtx, txf, msgs...)
+	if err != nil || res == nil {
+		return err
+	}
+
+	return clientCtx.PrintProto(res)
+}
+
+// SignAndBroadcastTx is BroadcastTx returning the broadcast response instead
+// of printing it. The response is nil if the tx was only simulated or the user
+// canceled it.
+func SignAndBroadcastTx(clientCtx client.Context, txf Factory, msgs ...sdk.Msg) (*sdk.TxResponse, error) {
 	txf, err := txf.Prepare(clientCtx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if txf.SimulateAndExecute() || clientCtx.Simulate {
 		if clientCtx.Offline {
-			return errors.New("cannot estimate gas in offline mode")
+			return nil, errors.New("cannot estimate gas in offline mode")
 		}
 
 		_, adjusted, err := CalculateGas(clientCtx, txf, msgs...)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		txf = txf.WithGas(adjusted)
@@ -91,23 +103,23 @@ func BroadcastTx(clientCtx client.Context, txf Factory, msgs ...sdk.Msg) error {
 	}
 
 	if clientCtx.Simulate {
-		return nil
+		return nil, nil
 	}
 
 	tx, err := txf.BuildUnsignedTx(msgs...)
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	if !clientCtx.SkipConfirm {
 		encoder := txf.txConfig.TxJSONEncoder()
 		if encoder == nil {
-			return errors.New("failed to encode transaction: tx json encoder is nil")
+			return nil, errors.New("failed to encode transaction: tx json encoder is nil")
 		}
 
 		txBytes, err := encoder(tx.GetTx())
 		if err != nil {
-			return fmt.Errorf("failed to encode transaction: %w", err)
+			return nil, fmt.Errorf("failed to encode transaction: %w", err)
 		}
 
 		if err := clientCtx.PrintRaw(json.RawMessage(txBytes)); err != nil {
@@ -118,30 +130,25 @@ func BroadcastTx(clientCtx client.Context, txf Factory, msgs ...sdk.Msg) error {
 		ok, err := input.GetConfirmation("confirm transaction before signing and broadcasting", buf, os.Stderr)
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "error: %v\ncanceled transaction\n", err)
-			return err
+			return nil, err
 		}
 		if !ok {
 			_, _ = fmt.Fprintln(os.Stderr, "canceled transaction")
-			return nil
+			return nil, nil
 		}
 	}
 
 	if err = Sign(clientCtx.GetCmdContextWithFallback(), txf, clientCtx.FromName, tx, true); err != nil {
-		return err
+		return nil, err
 	}
 
 	txBytes, err := clientCtx.TxConfig.TxEncoder()(tx.GetTx())
 	if err != nil {
-		return err
+		return nil, err
 	}
 
 	// broadcast to a CometBFT node
-	res, err := clientCtx.BroadcastTx(txBytes)
-	if err != nil {
-		return err
-	}
-
-	return clientCtx.PrintProto(res)
+	return clientCtx.BroadcastTx(txBytes)
 }
 
 // CalculateGas simulates the execution of a transaction and returns the

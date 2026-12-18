@@ -32,6 +32,10 @@ var (
 	// UnorderedNoncesKey prefix for the unordered sequence storage.
 	UnorderedNoncesKey = collections.NewPrefix(90)
 
+	// RekeyIndexPrefix prefix for the index of accounts by the natural address
+	// of their current pubkey.
+	RekeyIndexPrefix = collections.NewPrefix(92)
+
 	// LegacyGlobalAccountNumberKey is the legacy param key for global account number
 	LegacyGlobalAccountNumberKey = []byte("globalAccountNumber")
 )

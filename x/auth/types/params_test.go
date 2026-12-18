@@ -43,6 +43,11 @@ func TestParams_Validate(t *testing.T) {
 			types.DefaultSigVerifyCostED25519, types.DefaultSigVerifyCostSecp256k1, types.DefaultSigVerifyCostMlDsa65), fmt.Errorf("invalid max memo characters: 0")},
 		{"invalid tx size cost per byte", types.NewParams(types.DefaultMaxMemoCharacters, types.DefaultTxSigLimit, 0,
 			types.DefaultSigVerifyCostED25519, types.DefaultSigVerifyCostSecp256k1, types.DefaultSigVerifyCostMlDsa65), fmt.Errorf("invalid tx size cost per byte: 0")},
+		{"invalid pubkey rotation cost", func() types.Params {
+			p := types.DefaultParams()
+			p.PubKeyRotationCost = 0
+			return p
+		}(), fmt.Errorf("invalid pubkey rotation cost: 0")},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -56,4 +61,17 @@ func TestParams_Validate(t *testing.T) {
 			require.Equal(t, tt.wantErr, got)
 		})
 	}
+}
+
+func TestPubKeyRotationParamDefaults(t *testing.T) {
+	p := types.DefaultParams()
+	require.False(t, p.PubKeyRotationEnabled)
+	require.Equal(t, uint64(50000), p.PubKeyRotationCost)
+
+	// A zero cost, as in genesis exported before the param existed, takes the
+	// default; a set cost is kept.
+	p.PubKeyRotationCost = 0
+	require.Equal(t, types.DefaultParams(), p.WithGenesisDefaults())
+	p.PubKeyRotationCost = 7
+	require.Equal(t, uint64(7), p.WithGenesisDefaults().PubKeyRotationCost)
 }

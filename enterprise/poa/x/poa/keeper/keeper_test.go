@@ -25,6 +25,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	poatypes "github.com/cosmos/cosmos-sdk/enterprise/poa/x/poa/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 )
 
 func TestAdmin(t *testing.T) {
@@ -421,7 +422,7 @@ func TestValidateOperatorAndConsensusPubKeyDifferent(t *testing.T) {
 		pubKeyAny, err := codectypes.NewAnyWithValue(consensusKey.PubKey())
 		require.NoError(t, err)
 
-		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(operatorAddr, pubKeyAny)
+		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, operatorAddr, pubKeyAny)
 		require.NoError(t, err)
 	})
 
@@ -433,7 +434,7 @@ func TestValidateOperatorAndConsensusPubKeyDifferent(t *testing.T) {
 		pubKeyAny, err := codectypes.NewAnyWithValue(consensusKey.PubKey())
 		require.NoError(t, err)
 
-		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(operatorAddr, pubKeyAny)
+		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, operatorAddr, pubKeyAny)
 		require.NoError(t, err)
 	})
 
@@ -444,7 +445,7 @@ func TestValidateOperatorAndConsensusPubKeyDifferent(t *testing.T) {
 		pubKeyAny, err := codectypes.NewAnyWithValue(sameKey.PubKey())
 		require.NoError(t, err)
 
-		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(operatorAddr, pubKeyAny)
+		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, operatorAddr, pubKeyAny)
 		require.Error(t, err)
 		require.ErrorIs(t, err, poatypes.ErrSameKeyForOperatorAndConsensus)
 		require.Contains(t, err.Error(), "operator address and consensus pubkey must use different keys")
@@ -457,10 +458,26 @@ func TestValidateOperatorAndConsensusPubKeyDifferent(t *testing.T) {
 		pubKeyAny, err := codectypes.NewAnyWithValue(sameKey.PubKey())
 		require.NoError(t, err)
 
-		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(operatorAddr, pubKeyAny)
+		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, operatorAddr, pubKeyAny)
 		require.Error(t, err)
 		require.ErrorIs(t, err, poatypes.ErrSameKeyForOperatorAndConsensus)
 		require.Contains(t, err.Error(), "operator address and consensus pubkey must use different keys")
+	})
+
+	t.Run("rejects consensus key stored on a rekeyed operator account", func(t *testing.T) {
+		operatorAddr := sdk.AccAddress(secp256k1.GenPrivKey().PubKey().Address())
+		consensusKey := ed25519.GenPrivKey().PubKey()
+		f.authKeeper.SetAccount(f.ctx, f.authKeeper.NewAccount(f.ctx, authtypes.NewBaseAccount(operatorAddr, consensusKey, 0, 0)))
+		pubKeyAny, err := codectypes.NewAnyWithValue(consensusKey)
+		require.NoError(t, err)
+
+		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, operatorAddr.String(), pubKeyAny)
+		require.ErrorIs(t, err, poatypes.ErrSameKeyForOperatorAndConsensus)
+
+		// A different consensus key is accepted.
+		pubKeyAny, err = codectypes.NewAnyWithValue(ed25519.GenPrivKey().PubKey())
+		require.NoError(t, err)
+		require.NoError(t, f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, operatorAddr.String(), pubKeyAny))
 	})
 
 	t.Run("returns error for invalid operator address", func(t *testing.T) {
@@ -468,7 +485,7 @@ func TestValidateOperatorAndConsensusPubKeyDifferent(t *testing.T) {
 		pubKeyAny, err := codectypes.NewAnyWithValue(consensusKey.PubKey())
 		require.NoError(t, err)
 
-		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent("invalid-address", pubKeyAny)
+		err = f.poaKeeper.ValidateOperatorAndConsensusPubKeyDifferent(f.ctx, "invalid-address", pubKeyAny)
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "invalid operator address")
 	})

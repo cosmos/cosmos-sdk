@@ -36,11 +36,11 @@ func TestSimGenesisAccountValidate(t *testing.T) {
 			false,
 		},
 		{
-			"invalid basic account with mismatching address/pubkey",
+			"valid rekeyed basic account",
 			simapp.SimGenesisAccount{
 				BaseAccount: authtypes.NewBaseAccount(addr, secp256k1.GenPrivKey().PubKey(), 0, 0),
 			},
-			true,
+			false,
 		},
 		{
 			"valid basic account with module name",

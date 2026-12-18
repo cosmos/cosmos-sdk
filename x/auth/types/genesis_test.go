@@ -135,3 +135,17 @@ func TestPackAccountsAny(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateGenesisRotationParamsAndRekeyedAccounts(t *testing.T) {
+	// The account's pubkey does not hash to its address.
+	rekeyed := types.NewBaseAccount(sdk.AccAddress(addr1), pk2, 0, 0)
+	accs, err := types.PackAccounts(types.GenesisAccounts{rekeyed})
+	require.NoError(t, err)
+
+	gs := types.GenesisState{Params: types.DefaultParams(), Accounts: accs}
+	gs.Params.PubKeyRotationCost = 0
+	require.NoError(t, types.ValidateGenesis(gs))
+
+	gs.Params.TxSigLimit = 0
+	require.Error(t, types.ValidateGenesis(gs))
+}

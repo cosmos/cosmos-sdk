@@ -19,9 +19,14 @@ func TestMigrate(t *testing.T) {
 	// First test with invalid params i.e. none
 	require.ErrorIs(t, Migrate(ctx, params), collections.ErrNotFound)
 
-	// Now set default params expected before migration
-	paramsUnderTest := types.DefaultParams()
-	paramsUnderTest.SigVerifyCostMlDsa65 = 0
+	// Params as stored by a v6 chain, without the fields later versions add.
+	paramsUnderTest := types.Params{
+		MaxMemoCharacters:      types.DefaultMaxMemoCharacters,
+		TxSigLimit:             types.DefaultTxSigLimit,
+		TxSizeCostPerByte:      types.DefaultTxSizeCostPerByte,
+		SigVerifyCostED25519:   types.DefaultSigVerifyCostED25519,
+		SigVerifyCostSecp256k1: types.DefaultSigVerifyCostSecp256k1,
+	}
 	err := params.Set(ctx, paramsUnderTest)
 	require.NoError(t, err)
 
@@ -31,5 +36,6 @@ func TestMigrate(t *testing.T) {
 	// check that after migration the params object has the default value for SigVerifyCostMlDsa65
 	seenParams, err := params.Get(ctx)
 	require.NoError(t, err)
-	require.Equal(t, types.DefaultSigVerifyCostMlDsa65, seenParams.SigVerifyCostMlDsa65)
+	paramsUnderTest.SigVerifyCostMlDsa65 = types.DefaultSigVerifyCostMlDsa65
+	require.Equal(t, paramsUnderTest, seenParams)
 }

@@ -63,7 +63,7 @@ func GetGenesisStateFromAppState(cdc codec.Codec, appState map[string]json.RawMe
 // ValidateGenesis performs basic validation of auth genesis data returning an
 // error for any failed validation criteria.
 func ValidateGenesis(data GenesisState) error {
-	if err := data.Params.Validate(); err != nil {
+	if err := data.Params.WithGenesisDefaults().Validate(); err != nil {
 		return err
 	}
 

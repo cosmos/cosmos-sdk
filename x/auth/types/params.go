@@ -21,9 +21,12 @@ const (
 	//
 	// The large ML-DSA signature is additionally charged via TxSizeCostPerByte.
 	DefaultSigVerifyCostMlDsa65 uint64 = 750
+
+	DefaultPubKeyRotationEnabled        = false
+	DefaultPubKeyRotationCost    uint64 = 50000
 )
 
-// NewParams creates a new Params object
+// NewParams creates a new Params object with the default pubkey rotation params.
 func NewParams(maxMemoCharacters, txSigLimit, txSizeCostPerByte, sigVerifyCostED25519, sigVerifyCostSecp256k1, sigVerifyCostMlDsa65 uint64) Params {
 	return Params{
 		MaxMemoCharacters:      maxMemoCharacters,
@@ -32,6 +35,8 @@ func NewParams(maxMemoCharacters, txSigLimit, txSizeCostPerByte, sigVerifyCostED
 		SigVerifyCostED25519:   sigVerifyCostED25519,
 		SigVerifyCostSecp256k1: sigVerifyCostSecp256k1,
 		SigVerifyCostMlDsa65:   sigVerifyCostMlDsa65,
+		PubKeyRotationEnabled:  DefaultPubKeyRotationEnabled,
+		PubKeyRotationCost:     DefaultPubKeyRotationCost,
 	}
 }
 
@@ -44,7 +49,18 @@ func DefaultParams() Params {
 		SigVerifyCostED25519:   DefaultSigVerifyCostED25519,
 		SigVerifyCostSecp256k1: DefaultSigVerifyCostSecp256k1,
 		SigVerifyCostMlDsa65:   DefaultSigVerifyCostMlDsa65,
+		PubKeyRotationEnabled:  DefaultPubKeyRotationEnabled,
+		PubKeyRotationCost:     DefaultPubKeyRotationCost,
 	}
+}
+
+// WithGenesisDefaults returns p with a zero PubKeyRotationCost set to its
+// default, so genesis files exported before the param existed still load.
+func (p Params) WithGenesisDefaults() Params {
+	if p.PubKeyRotationCost == 0 {
+		p.PubKeyRotationCost = DefaultPubKeyRotationCost
+	}
+	return p
 }
 
 // SigVerifyCostSecp256r1 returns gas fee of secp256r1 signature verification.
@@ -111,6 +127,19 @@ func validateSigVerifyCostSecp256k1(i any) error {
 	return nil
 }
 
+func validatePubKeyRotationCost(i any) error {
+	v, ok := i.(uint64)
+	if !ok {
+		return fmt.Errorf("invalid parameter type: %T", i)
+	}
+
+	if v == 0 {
+		return fmt.Errorf("invalid pubkey rotation cost: %d", v)
+	}
+
+	return nil
+}
+
 func validateMaxMemoCharacters(i any) error {
 	v, ok := i.(uint64)
 	if !ok {
@@ -155,6 +184,9 @@ func (p Params) Validate() error {
 		return err
 	}
 	if err := validateTxSizeCostPerByte(p.TxSizeCostPerByte); err != nil {
+		return err
+	}
+	if err := validatePubKeyRotationCost(p.PubKeyRotationCost); err != nil {
 		return err
 	}
 

@@ -67,18 +67,60 @@ func NewAccountIndexes(sb *collections.SchemaBuilder) AccountsIndexes {
 				return v.GetAccountNumber(), nil
 			},
 		),
+		Rekey: RekeyIndex{collections.NewKeySet(
+			sb, types.RekeyIndexPrefix, "rekey_index", collections.PairKeyCodec(sdk.AccAddressKey, sdk.AccAddressKey),
+			collections.WithKeySetSecondaryIndex(),
+		)},
 	}
 }
 
 type AccountsIndexes struct {
 	// Number is a unique index that indexes accounts by their account number.
 	Number *indexes.Unique[uint64, sdk.AccAddress, sdk.AccountI]
+	// Rekey indexes rekeyed accounts by the natural address of their current pubkey.
+	Rekey RekeyIndex
 }
 
 func (a AccountsIndexes) IndexesList() []collections.Index[sdk.AccAddress, sdk.AccountI] {
 	return []collections.Index[sdk.AccAddress, sdk.AccountI]{
 		a.Number,
+		a.Rekey,
 	}
+}
+
+// RekeyIndex holds (natural address of the current pubkey, account) for each
+// account whose pubkey is set, is not a ModuleCredential, and does not hash to
+// the account's address.
+type RekeyIndex struct {
+	collections.KeySet[collections.Pair[sdk.AccAddress, sdk.AccAddress]]
+}
+
+var _ collections.Index[sdk.AccAddress, sdk.AccountI] = RekeyIndex{}
+
+func (i RekeyIndex) Reference(ctx context.Context, addr sdk.AccAddress, acc sdk.AccountI, lazyOldValue func() (sdk.AccountI, error)) error {
+	if err := i.Unreference(ctx, addr, lazyOldValue); err != nil && !errors.Is(err, collections.ErrNotFound) {
+		return err
+	}
+	if key, ok := rekeyIndexKey(addr, acc); ok {
+		return i.Set(ctx, key)
+	}
+	return nil
+}
+
+func (i RekeyIndex) Unreference(ctx context.Context, addr sdk.AccAddress, lazyOldValue func() (sdk.AccountI, error)) error {
+	old, err := lazyOldValue()
+	if err != nil {
+		return err
+	}
+	if key, ok := rekeyIndexKey(addr, old); ok {
+		return i.Remove(ctx, key)
+	}
+	return nil
+}
+
+func rekeyIndexKey(addr sdk.AccAddress, acc sdk.AccountI) (collections.Pair[sdk.AccAddress, sdk.AccAddress], bool) {
+	natural, ok := types.RekeyedPubKeyAddress(addr, acc.GetPubKey())
+	return collections.Join(natural, addr), ok
 }
 
 // AccountKeeper encodes/decodes accounts using the go-amino (binary)

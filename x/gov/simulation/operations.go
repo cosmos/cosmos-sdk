@@ -450,6 +450,9 @@ func operationSimulateMsgVote(
 	) (simtypes.OperationMsg, []simtypes.FutureOperation, error) {
 		if simAccount.Equals(simtypes.Account{}) {
 			simAccount, _ = simtypes.RandomAcc(r, accs)
+		} else if current, ok := simtypes.FindAccount(accs, simAccount.Address); ok {
+			// The account's key may have been rotated since the vote was scheduled.
+			simAccount = current
 		}
 
 		var proposalID uint64
@@ -531,6 +534,9 @@ func operationSimulateMsgVoteWeighted(
 	) (simtypes.OperationMsg, []simtypes.FutureOperation, error) {
 		if simAccount.Equals(simtypes.Account{}) {
 			simAccount, _ = simtypes.RandomAcc(r, accs)
+		} else if current, ok := simtypes.FindAccount(accs, simAccount.Address); ok {
+			// The account's key may have been rotated since the vote was scheduled.
+			simAccount = current
 		}
 
 		var proposalID uint64

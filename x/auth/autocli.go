@@ -93,6 +93,10 @@ func (am AppModule) AutoCLIOptions() *autocliv1.ModuleOptions {
 					PositionalArgs: []*autocliv1.PositionalArgDescriptor{{ProtoField: "params"}},
 					GovProposal:    true,
 				},
+				{
+					RpcMethod: "RotatePubKey",
+					Skip:      true, // custom command
+				},
 			},
 		},
 	}

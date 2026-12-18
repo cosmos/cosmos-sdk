@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 
 	gwruntime "github.com/grpc-ecosystem/grpc-gateway/runtime"
 
@@ -181,9 +183,11 @@ func (am AppModule) RegisterStoreDecoder(sdr simtypes.StoreDecoderRegistry) {
 	sdr[types.StoreKey] = simtypes.NewStoreDecoderFuncFromCollectionsSchema(am.accountKeeper.Schema)
 }
 
-// WeightedOperations doesn't return any auth module operation.
-func (AppModule) WeightedOperations(_ module.SimulationState) []simtypes.WeightedOperation {
-	return nil
+// WeightedOperations returns the auth module operations with their respective
+// weights. MsgRotatePubKey is a legacy operation rather than a simsx factory
+// because it must update the simulation's keys for the rotated account.
+func (am AppModule) WeightedOperations(simState module.SimulationState) []simtypes.WeightedOperation {
+	return simulation.WeightedOperations(simState.AppParams, simState.TxConfig, am.accountKeeper)
 }
 
 //
@@ -193,6 +197,7 @@ func (AppModule) WeightedOperations(_ module.SimulationState) []simtypes.Weighte
 func init() {
 	appmodule.Register(&modulev1.Module{},
 		appmodule.Provide(ProvideModule),
+		appmodule.Invoke(InvokeSetPubKeyRotateHooks),
 	)
 }
 
@@ -241,4 +246,17 @@ func ProvideModule(in ModuleInputs) ModuleOutputs {
 	m := NewAppModule(in.Cdc, k, in.RandomGenesisAccountsFn)
 
 	return ModuleOutputs{AccountKeeper: k, Module: m}
+}
+
+// InvokeSetPubKeyRotateHooks sets the pubkey rotate hooks that modules
+// provide, run in module name order.
+func InvokeSetPubKeyRotateHooks(k keeper.AccountKeeper, hooks map[string]types.PubKeyRotateHooksWrapper) {
+	if len(hooks) == 0 {
+		return
+	}
+	var multi types.MultiPubKeyRotateHooks
+	for _, name := range slices.Sorted(maps.Keys(hooks)) {
+		multi = append(multi, hooks[name])
+	}
+	k.SetPubKeyRotateHooks(multi)
 }

@@ -19,6 +19,10 @@ service Msg {
   rpc UpdateParams(MsgUpdateParams) returns (MsgUpdateParamsResponse) {
     option (cosmos_proto.method_added_in) = "cosmos-sdk 0.47";
   };
+
+  // RotatePubKey replaces the public key of the signing account while keeping
+  // its address. It must be the only message of its tx.
+  rpc RotatePubKey(MsgRotatePubKey) returns (MsgRotatePubKeyResponse);
 }
 
 // MsgUpdateParams is the Msg/UpdateParams request type.

@@ -137,6 +137,13 @@ type AccountKeeper struct {
 	// This boolean helps sigverify ante handlers to determine if they should process unordered transactions.
 	enableUnorderedTxs bool
 
+	// rekeyPubKeyCheck is an optional app check on a rotation's new pubkey.
+	rekeyPubKeyCheck func(cryptotypes.PubKey) error
+
+	// rotateHooks is shared by copies of the keeper, so hooks set after the
+	// keeper is passed to other modules still apply.
+	rotateHooks *types.PubKeyRotateHooks
+
 	// The prototypical AccountI constructor.
 	proto func() sdk.AccountI
 
@@ -160,6 +167,18 @@ type InitOption func(*AccountKeeper)
 func WithUnorderedTransactions(enable bool) InitOption {
 	return func(ak *AccountKeeper) {
 		ak.enableUnorderedTxs = enable
+	}
+}
+
+// WithRekeyPubKeyCheck adds a check that MsgRotatePubKey runs on the new
+// pubkey after the built-in validation and before charging the rotation. An app
+// whose SigGasConsumer rejects some key types that
+// ante.DefaultSigVerificationGasConsumer accepts must reject them here too, or
+// an account could rotate to a key it can never sign with. The check receives
+// the whole key and must walk a multisig's subkeys itself.
+func WithRekeyPubKeyCheck(check func(cryptotypes.PubKey) error) InitOption {
+	return func(ak *AccountKeeper) {
+		ak.rekeyPubKeyCheck = check
 	}
 }
 
@@ -190,6 +209,7 @@ func NewAccountKeeper(
 		cdc:             cdc,
 		permAddrs:       permAddrs,
 		authority:       authority,
+		rotateHooks:     new(types.PubKeyRotateHooks),
 		Params:          collections.NewItem(sb, types.ParamsKey, "params", codec.CollValue[types.Params](cdc)),
 		AccountNumber:   collections.NewSequence(sb, types.GlobalAccountNumberKey, "account_number"), //nolint:staticcheck // kept in place for the migration
 		Accounts:        collections.NewIndexedMap(sb, types.AddressStoreKeyPrefix, "accounts", sdk.AccAddressKey, codec.CollInterfaceValue[sdk.AccountI](cdc), NewAccountIndexes(sb)),
@@ -205,6 +225,15 @@ func NewAccountKeeper(
 		opt(&ak)
 	}
 	return ak
+}
+
+// SetPubKeyRotateHooks sets the hooks run before a pubkey rotation, for every
+// copy of the keeper. It panics if hooks are already set.
+func (ak AccountKeeper) SetPubKeyRotateHooks(hooks types.PubKeyRotateHooks) {
+	if *ak.rotateHooks != nil {
+		panic("cannot set pubkey rotate hooks twice")
+	}
+	*ak.rotateHooks = hooks
 }
 
 func (ak AccountKeeper) UnorderedTransactionsEnabled() bool {

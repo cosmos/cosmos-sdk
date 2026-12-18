@@ -30,3 +30,9 @@ func (h MultiPubKeyRotateHooks) BeforePubKeyRotate(ctx context.Context, addr sdk
 	}
 	return nil
 }
+
+// PubKeyRotateHooksWrapper lets modules provide PubKeyRotateHooks with depinject.
+type PubKeyRotateHooksWrapper struct{ PubKeyRotateHooks }
+
+// IsOnePerModuleType implements the depinject.OnePerModuleType interface.
+func (PubKeyRotateHooksWrapper) IsOnePerModuleType() {}

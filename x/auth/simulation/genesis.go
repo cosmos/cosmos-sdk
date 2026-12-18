@@ -18,6 +18,8 @@ const (
 	SigVerifyCostED25519   = "sig_verify_cost_ed25519"
 	SigVerifyCostSECP256K1 = "sig_verify_cost_secp256k1"
 	SigVerifyCostMlDsa65   = "sig_verify_cost_mldsa65"
+	PubKeyRotationEnabled  = "pub_key_rotation_enabled"
+	PubKeyRotationCost     = "pub_key_rotation_cost"
 )
 
 // RandomGenesisAccounts defines the default RandomGenesisAccountsFn used on the SDK.
@@ -94,6 +96,17 @@ func GenSigVerifyCostMlDsa65(r *rand.Rand) uint64 {
 	return uint64(simulation.RandIntBetween(r, 500, 1000))
 }
 
+// GenPubKeyRotationEnabled randomized PubKeyRotationEnabled, true in most
+// simulations so that MsgRotatePubKey is exercised.
+func GenPubKeyRotationEnabled(r *rand.Rand) bool {
+	return r.Intn(100) < 75
+}
+
+// GenPubKeyRotationCost randomized PubKeyRotationCost
+func GenPubKeyRotationCost(r *rand.Rand) uint64 {
+	return uint64(simulation.RandIntBetween(r, 1000, 100000))
+}
+
 // RandomizedGenState generates a random GenesisState for auth
 func RandomizedGenState(simState *module.SimulationState, randGenAccountsFn types.RandomGenesisAccountsFn) {
 	var maxMemoChars uint64
@@ -114,8 +127,16 @@ func RandomizedGenState(simState *module.SimulationState, randGenAccountsFn type
 	var sigVerifyCostMlDsa65 uint64
 	simState.AppParams.GetOrGenerate(SigVerifyCostMlDsa65, &sigVerifyCostMlDsa65, simState.Rand, func(r *rand.Rand) { sigVerifyCostMlDsa65 = GenSigVerifyCostMlDsa65(r) })
 
+	var pubKeyRotationEnabled bool
+	simState.AppParams.GetOrGenerate(PubKeyRotationEnabled, &pubKeyRotationEnabled, simState.Rand, func(r *rand.Rand) { pubKeyRotationEnabled = GenPubKeyRotationEnabled(r) })
+
+	var pubKeyRotationCost uint64
+	simState.AppParams.GetOrGenerate(PubKeyRotationCost, &pubKeyRotationCost, simState.Rand, func(r *rand.Rand) { pubKeyRotationCost = GenPubKeyRotationCost(r) })
+
 	params := types.NewParams(maxMemoChars, txSigLimit, txSizeCostPerByte,
 		sigVerifyCostED25519, sigVerifyCostSECP256K1, sigVerifyCostMlDsa65)
+	params.PubKeyRotationEnabled = pubKeyRotationEnabled
+	params.PubKeyRotationCost = pubKeyRotationCost
 	genesisAccs := randGenAccountsFn(simState)
 
 	authGenesis := types.NewGenesisState(params, genesisAccs)

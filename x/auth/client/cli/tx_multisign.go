@@ -17,6 +17,7 @@ import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
@@ -176,7 +177,7 @@ func makeMultiSignCmd() func(cmd *cobra.Command, args []string) (err error) {
 		}
 
 		sigV2 := signingtypes.SignatureV2{
-			PubKey:   multisigPub,
+			PubKey:   txPubKey(clientCtx, addr, multisigPub),
 			Data:     multisigSig,
 			Sequence: txFactory.Sequence(),
 		}
@@ -351,7 +352,7 @@ func makeBatchMultisignCmd() func(cmd *cobra.Command, args []string) error {
 			}
 
 			sigV2 := signingtypes.SignatureV2{
-				PubKey:   multisigPub,
+				PubKey:   txPubKey(clientCtx, addr, multisigPub),
 				Data:     multisigSig,
 				Sequence: txFactory.Sequence(),
 			}
@@ -420,4 +421,16 @@ func getMultisigRecord(clientCtx client.Context, name string) (*keyring.Record, 
 	}
 
 	return multisigRecord, nil
+}
+
+// txPubKey is the pubkey for a tx from addr to carry: none if the account
+// stores it.
+func txPubKey(clientCtx client.Context, addr sdk.AccAddress, pubKey cryptotypes.PubKey) cryptotypes.PubKey {
+	if !clientCtx.Offline {
+		acc, err := clientCtx.AccountRetriever.GetAccount(clientCtx, addr)
+		if err == nil && acc != nil && acc.GetPubKey() != nil {
+			return nil
+		}
+	}
+	return pubKey
 }

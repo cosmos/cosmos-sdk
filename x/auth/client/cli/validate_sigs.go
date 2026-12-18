@@ -95,8 +95,20 @@ func printAndValidateSigs(
 	}
 
 	for i, sig := range sigs {
+		pubKey := sig.PubKey
+		if pubKey == nil && i < len(signers) && !offline {
+			// a tx may leave out the pubkey its account stores
+			if acc, err := clientCtx.AccountRetriever.GetAccount(clientCtx, signers[i]); err == nil && acc != nil {
+				pubKey = acc.GetPubKey()
+			}
+		}
+		if pubKey == nil {
+			cmd.Printf("  %d: [ERROR: no pubkey to check the signature with]\n", i)
+			success = false
+			continue
+		}
+
 		var (
-			pubKey         = sig.PubKey
 			multiSigHeader string
 			multiSigMsg    string
 			sigAddr        = sdk.AccAddress(pubKey.Address())

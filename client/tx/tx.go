@@ -273,6 +273,10 @@ func Sign(ctx context.Context, txf Factory, name string, txBuilder client.TxBuil
 	if err != nil {
 		return err
 	}
+	txPubKey := pubKey
+	if txf.pubKeyStored {
+		txPubKey = nil
+	}
 
 	signerData := authsigning.SignerData{
 		ChainID:       txf.chainID,
@@ -295,7 +299,7 @@ func Sign(ctx context.Context, txf Factory, name string, txBuilder client.TxBuil
 		Signature: nil,
 	}
 	sig := signing.SignatureV2{
-		PubKey:   pubKey,
+		PubKey:   txPubKey,
 		Data:     &sigData,
 		Sequence: txf.Sequence(),
 	}
@@ -340,7 +344,7 @@ func Sign(ctx context.Context, txf Factory, name string, txBuilder client.TxBuil
 		Signature: sigBytes,
 	}
 	sig = signing.SignatureV2{
-		PubKey:   pubKey,
+		PubKey:   txPubKey,
 		Data:     &sigData,
 		Sequence: txf.Sequence(),
 	}

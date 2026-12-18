@@ -50,6 +50,9 @@ type Factory struct {
 	signMode           signing.SignMode
 	simulateAndExecute bool
 	preprocessTxHook   client.PreprocessTxFn
+	// pubKeyStored is set when the signer's account stores its pubkey, which
+	// the chain verifies against, so the tx leaves it out.
+	pubKeyStored bool
 }
 
 // NewFactoryCLI creates a new Factory.
@@ -446,6 +449,9 @@ func (f Factory) BuildSimTx(msgs ...sdk.Msg) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	if f.pubKeyStored {
+		pk = nil
+	}
 
 	// Create an empty signature literal as the ante handler will populate with a
 	// sentinel pubkey.
@@ -543,9 +549,11 @@ func (f Factory) Prepare(clientCtx client.Context) (Factory, error) {
 	fc := f
 	from := clientCtx.FromAddress
 
-	if err := fc.accountRetriever.EnsureExists(clientCtx, from); err != nil {
+	acc, err := fc.accountRetriever.GetAccount(clientCtx, from)
+	if err != nil {
 		return fc, err
 	}
+	fc.pubKeyStored = acc != nil && acc.GetPubKey() != nil
 
 	initNum, initSeq := fc.accountNumber, fc.sequence
 	if initNum == 0 || initSeq == 0 {

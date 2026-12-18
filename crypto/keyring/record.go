@@ -26,7 +26,7 @@ func newRecord(name string, pk cryptotypes.PubKey, item isRecord_Item) (*Record,
 		return nil, err
 	}
 
-	return &Record{name, any, item}, nil
+	return &Record{Name: name, PubKey: any, Item: item}, nil
 }
 
 // NewLocalRecord creates a new Record with local key item
@@ -84,6 +84,15 @@ func (k Record) GetAddress() (types.AccAddress, error) {
 		return nil, err
 	}
 	return pk.Address().Bytes(), nil
+}
+
+// GetAccount returns the account the key controls on chainID: the one
+// recorded for chainID, else the key's own address.
+func (k Record) GetAccount(chainID string) (types.AccAddress, error) {
+	if acc, ok := k.Accounts[chainID]; ok {
+		return types.AccAddressFromBech32(acc)
+	}
+	return k.GetAddress()
 }
 
 // GetType fetches type of the record

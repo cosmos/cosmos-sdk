@@ -336,6 +336,8 @@ require (
 // short-lived replaces, should be removed after tags are cut
 replace cosmossdk.io/api => ../api
 
+replace cosmossdk.io/client/v2 => ../client/v2
+
 // long-lived replaces
 replace (
 	// use cosmos fork of keyring

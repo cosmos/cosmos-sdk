@@ -28,7 +28,8 @@ func (gr GasEstimateResponse) String() string {
 	return fmt.Sprintf("gas estimate: %d", gr.GasEstimate)
 }
 
-// SignTx signs a transaction managed by the TxBuilder using a `name` key stored in Keybase.
+// SignTx signs a transaction managed by the TxBuilder using a `name` key stored in Keybase,
+// for the account resolved by clientCtx.SignerAccount.
 // The new signature is appended to the TxBuilder when overwrite=false or overwritten otherwise.
 // Don't perform online validation or lookups if offline is true.
 func SignTx(txFactory tx.Factory, clientCtx client.Context, name string, txBuilder client.TxBuilder, offline, overwriteSig bool) error {
@@ -43,11 +44,11 @@ func SignTx(txFactory tx.Factory, clientCtx client.Context, name string, txBuild
 		txFactory = txFactory.WithSignMode(signing.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
 	}
 
-	pubKey, err := k.GetPubKey()
+	addr, err := clientCtx.SignerAccount(k)
 	if err != nil {
 		return err
 	}
-	addr := sdk.AccAddress(pubKey.Address())
+	txFactory = txFactory.WithSignerAddress(addr)
 	signers, err := txBuilder.GetTx().GetSigners()
 	if err != nil {
 		return err
@@ -85,7 +86,7 @@ func SignTxWithSignerAddress(txFactory tx.Factory, clientCtx client.Context, add
 		}
 	}
 
-	return tx.Sign(clientCtx.GetCmdContextWithFallback(), txFactory, name, txBuilder, overwrite)
+	return tx.Sign(clientCtx.GetCmdContextWithFallback(), txFactory.WithSignerAddress(addr), name, txBuilder, overwrite)
 }
 
 // ReadTxFromFile reads and decodes a StdTx from the given filename. Can pass "-" to read from stdin.

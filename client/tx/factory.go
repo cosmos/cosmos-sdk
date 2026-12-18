@@ -45,6 +45,7 @@ type Factory struct {
 	fees               sdk.Coins
 	feeGranter         sdk.AccAddress
 	feePayer           sdk.AccAddress
+	signerAddress      sdk.AccAddress
 	gasPrices          sdk.DecCoins
 	extOptions         []*codectypes.Any
 	signMode           signing.SignMode
@@ -117,6 +118,7 @@ func NewFactoryCLI(clientCtx client.Context, flagSet *pflag.FlagSet) (Factory, e
 		signMode:           signMode,
 		feeGranter:         clientCtx.FeeGranter,
 		feePayer:           clientCtx.FeePayer,
+		signerAddress:      clientCtx.SignerAddress,
 	}
 
 	feesStr := clientCtx.Viper.GetString(flags.FlagFees)
@@ -277,6 +279,14 @@ func (f Factory) WithFeeGranter(fg sdk.AccAddress) Factory {
 // WithFeePayer returns a copy of the Factory with an updated fee granter.
 func (f Factory) WithFeePayer(fp sdk.AccAddress) Factory {
 	f.feePayer = fp
+	return f
+}
+
+// WithSignerAddress returns a copy of the Factory with an updated signer
+// address. Sign uses it as the signing account; if unset, Sign uses the account
+// recorded for the key on the Factory's chain ID, else the key's own address.
+func (f Factory) WithSignerAddress(addr sdk.AccAddress) Factory {
+	f.signerAddress = addr
 	return f
 }
 

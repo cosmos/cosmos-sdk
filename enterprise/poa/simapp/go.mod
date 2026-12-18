@@ -291,6 +291,8 @@ replace github.com/cosmos/cosmos-sdk/enterprise/poa => ..
 // Replace here are pending PRs, or version to be tagged
 replace cosmossdk.io/api => ../../../api
 
+replace cosmossdk.io/client/v2 => ../../../client/v2
+
 // Below are the long-lived replace of the SimApp
 replace (
 	// use cosmos fork of keyring

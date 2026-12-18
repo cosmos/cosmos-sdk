@@ -17,6 +17,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/crypto/keys/secp256k1"
 	"github.com/cosmos/cosmos-sdk/testutil"
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
 )
 
 func TestValidateCmd(t *testing.T) {
@@ -178,4 +179,43 @@ func TestGetClientTxContextLedgerSignMode(t *testing.T) {
 	out, err = io.ReadAll(errR)
 	require.NoError(t, err)
 	require.Contains(t, string(out), "using sign-mode 'amino-json'")
+}
+
+func TestGetClientTxContextSignerAccount(t *testing.T) {
+	kr := keyring.NewInMemory(moduletestutil.MakeTestEncodingConfig().Codec)
+	k, _, err := kr.NewMnemonic("alice", keyring.English, hd.CreateHDPath(118, 0, 0).String(), keyring.DefaultBIP39Passphrase, hd.Secp256k1)
+	require.NoError(t, err)
+	natural, err := k.GetAddress()
+	require.NoError(t, err)
+	recorded := sdk.AccAddress("recorded____________")
+	override := sdk.AccAddress("override____________")
+	require.NoError(t, kr.(keyring.AccountRecorder).SetAccount("alice", "chain-1", recorded.String()))
+
+	testCases := []struct {
+		name string
+		args []string
+		want sdk.AccAddress
+	}{
+		{"recorded account", []string{"--from=alice", "--chain-id=chain-1"}, recorded},
+		{"recorded account, from address", []string{"--from=" + natural.String(), "--chain-id=chain-1"}, recorded},
+		{"no entry for chain", []string{"--from=alice", "--chain-id=chain-2"}, natural},
+		{"signer address", []string{"--from=alice", "--chain-id=chain-1", "--signer-address=" + override.String()}, override},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var clientCtx client.Context
+			cmd := &cobra.Command{RunE: func(cmd *cobra.Command, _ []string) (err error) {
+				clientCtx, err = client.GetClientTxContext(cmd)
+				return err
+			}}
+			flags.AddTxFlagsToCmd(cmd)
+			cmd.SetArgs(tc.args)
+
+			ctx := context.WithValue(context.Background(), client.ClientContextKey, &client.Context{Keyring: kr})
+			require.NoError(t, cmd.ExecuteContext(ctx))
+			require.Equal(t, tc.want, clientCtx.FromAddress)
+			require.Equal(t, "alice", clientCtx.FromName)
+		})
+	}
 }

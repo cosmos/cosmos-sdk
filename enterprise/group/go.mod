@@ -278,6 +278,10 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
+// Here are the short-lived replace from the Cosmos SDK
+// Replace here are pending PRs, or version to be tagged
+replace cosmossdk.io/api => ../../api
+
 replace (
 	github.com/99designs/keyring => github.com/cosmos/keyring v1.2.0
 	github.com/cosmos/cosmos-sdk => ../..

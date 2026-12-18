@@ -275,6 +275,10 @@ require (
 	sigs.k8s.io/yaml v1.6.0 // indirect
 )
 
+// Here are the short-lived replace from the Cosmos SDK
+// Replace here are pending PRs, or version to be tagged
+replace cosmossdk.io/api => ../../api
+
 // Below are the long-lived replace of the SimApp
 replace (
 	// use cosmos fork of keyring

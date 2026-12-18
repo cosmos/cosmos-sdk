@@ -117,7 +117,7 @@ func TestVerifyRotatePubKeyProof(t *testing.T) {
 		0: signProof(t, hm, msig, k1, direct),
 		1: signProof(t, hm, msig, k2, amino),
 	})
-	deep := signing.SignatureData(signProof(t, hm, oneOfOne, k1, direct))
+	deep := signProof(t, hm, oneOfOne, k1, direct)
 	for range 3 {
 		deep = multiSig(1, map[int]signing.SignatureData{0: deep})
 	}

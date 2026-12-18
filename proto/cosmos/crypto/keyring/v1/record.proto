@@ -28,6 +28,10 @@ message Record {
     Offline offline = 6;
   }
 
+  // accounts maps a chain ID to the bech32 address of the account the key
+  // controls on that chain, when it differs from the key's own address.
+  map<string, string> accounts = 7;
+
   // Item is a keyring item stored in a keyring backend.
   // Local item
   message Local {

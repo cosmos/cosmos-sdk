@@ -135,8 +135,11 @@ func (b *Builder) BuildMsgMethodCommand(descriptor protoreflect.MethodDescriptor
 			return b.handleGovProposal(cmd, input, clientCtx, addressCodec, fd)
 		}
 
-		// set signer to signer field if empty
-		if addr := input.Get(fd).String(); addr == "" {
+		// Set the signer field to the --from account. A signer given as a
+		// positional argument or custom flag is also set as --from, and its
+		// key name resolves there to the account the key signs for, which may
+		// differ from the key's own address the field holds.
+		if addr := input.Get(fd).String(); addr == "" || len(clientCtx.FromAddress) > 0 {
 			scalarType, ok := flag.GetScalarType(fd)
 			if ok {
 				// override address codec if validator or consensus address

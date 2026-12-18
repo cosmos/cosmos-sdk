@@ -50,10 +50,20 @@ const (
 )
 
 var (
-	_                          Keyring       = &keystore{}
-	_                          KeyringWithDB = &keystore{}
-	maxPassphraseEntryAttempts               = 3
+	_                          Keyring         = &keystore{}
+	_                          KeyringWithDB   = &keystore{}
+	_                          AccountRecorder = &keystore{}
+	maxPassphraseEntryAttempts                 = 3
 )
+
+// AccountRecorder is implemented by keyrings that can record the account a key
+// controls on a chain when it differs from the key's own address, e.g. after
+// the account was rekeyed to the key.
+type AccountRecorder interface {
+	// SetAccount records addr, a bech32 account address, as the account key
+	// uid controls on chainID. An empty addr removes the entry.
+	SetAccount(uid, chainID, addr string) error
+}
 
 // Keyring exposes operations over a backend supported by github.com/99designs/keyring.
 type Keyring interface {
@@ -489,6 +499,11 @@ func (ks keystore) Rename(oldName, newName string) error {
 		return errorsmod.Wrap(ErrKeyAlreadyExists, fmt.Sprintf("rename failed, %s", newName))
 	}
 
+	old, err := ks.Key(oldName)
+	if err != nil {
+		return err
+	}
+
 	armor, err := ks.ExportPrivKeyArmor(oldName, passPhrase)
 	if err != nil {
 		return err
@@ -502,7 +517,38 @@ func (ks keystore) Rename(oldName, newName string) error {
 		return err
 	}
 
-	return nil
+	if len(old.Accounts) == 0 {
+		return nil
+	}
+
+	k, err := ks.Key(newName)
+	if err != nil {
+		return err
+	}
+	k.Accounts = old.Accounts
+	return ks.updateRecord(k)
+}
+
+// SetAccount implements AccountRecorder.
+func (ks keystore) SetAccount(uid, chainID, addr string) error {
+	k, err := ks.Key(uid)
+	if err != nil {
+		return err
+	}
+
+	if addr == "" {
+		delete(k.Accounts, chainID)
+		return ks.updateRecord(k)
+	}
+
+	if _, err := sdk.AccAddressFromBech32(addr); err != nil {
+		return err
+	}
+	if k.Accounts == nil {
+		k.Accounts = map[string]string{}
+	}
+	k.Accounts[chainID] = addr
+	return ks.updateRecord(k)
 }
 
 // Delete deletes a key in the keyring. `uid` represents the key name, without
@@ -858,6 +904,17 @@ func (ks keystore) writeRecord(k *Record) error {
 	}
 
 	return nil
+}
+
+// updateRecord overwrites an existing record. Its address index is unchanged
+// since the pubkey is.
+func (ks keystore) updateRecord(k *Record) error {
+	bz, err := ks.cdc.Marshal(k)
+	if err != nil {
+		return errors.CombineErrors(ErrUnableToSerialize, err)
+	}
+
+	return ks.SetItem(keyring.Item{Key: infoKey(k.Name), Data: bz})
 }
 
 // existsInDb returns (true, nil) if either addr or name exist is in keystore DB.

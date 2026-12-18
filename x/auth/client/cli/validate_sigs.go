@@ -28,6 +28,10 @@ The command would check whether all required signers have signed the transaction
 the signatures were collected in the right order, and if the signature is valid over the
 given transaction. If the --offline flag is also set, signature validation over the
 transaction will not be performed as that will require RPC communication with a full node.
+
+A signature whose pubkey does not match its signer's address is accepted if it is the
+signer's stored pubkey, as for a rekeyed account. In --offline mode this cannot be checked,
+so such a signature is reported with a warning instead.
 `,
 		PreRun: preSignCmd,
 		RunE:   makeValidateSignaturesCmd(),
@@ -103,7 +107,30 @@ func printAndValidateSigs(
 			sigSanity      = "OK"
 		)
 
-		if i >= len(signers) || !bytes.Equal(sigAddr, signers[i]) {
+		if i >= len(signers) {
+			cmd.Printf("  %d: %s\t\t\t[ERROR: signature has no respective signer]\n", i, sigAddr)
+			success = false
+			continue
+		}
+
+		signerAddr := sdk.AccAddress(signers[i])
+		matchesSigner := bytes.Equal(sigAddr, signerAddr)
+		var acc client.Account
+		if !offline {
+			if acc, err = clientCtx.AccountRetriever.GetAccount(clientCtx, signerAddr); err != nil {
+				cmd.PrintErrf("failed to get account: %s\n", signerAddr)
+				return false
+			}
+			if stored := acc.GetPubKey(); stored != nil {
+				matchesSigner = stored.Equals(pubKey)
+			}
+		}
+
+		switch {
+		case matchesSigner:
+		case offline:
+			sigSanity = "WARNING: signature pubkey does not match its signer's address, which offline mode cannot check against the signer's stored pubkey"
+		default:
 			sigSanity = "ERROR: signature does not match its respective signer"
 			success = false
 		}
@@ -111,17 +138,11 @@ func printAndValidateSigs(
 		// validate the actual signature over the transaction bytes since we can
 		// reach out to a full node to query accounts.
 		if !offline && success {
-			accNum, accSeq, err := clientCtx.AccountRetriever.GetAccountNumberSequence(clientCtx, sigAddr)
-			if err != nil {
-				cmd.PrintErrf("failed to get account: %s\n", sigAddr)
-				return false
-			}
-
 			signingData := authsigning.SignerData{
-				Address:       sigAddr.String(),
+				Address:       signerAddr.String(),
 				ChainID:       chainID,
-				AccountNumber: accNum,
-				Sequence:      accSeq,
+				AccountNumber: acc.GetAccountNumber(),
+				Sequence:      acc.GetSequence(),
 				PubKey:        pubKey,
 			}
 			anyPk, err := codectypes.NewAnyWithValue(pubKey)
@@ -154,7 +175,7 @@ func printAndValidateSigs(
 			}
 		}
 
-		cmd.Printf("  %d: %s\t\t\t[%s]%s%s\n", i, sigAddr.String(), sigSanity, multiSigHeader, multiSigMsg)
+		cmd.Printf("  %d: %s\t\t\t[%s]%s%s\n", i, signerAddr, sigSanity, multiSigHeader, multiSigMsg)
 	}
 
 	cmd.Println("")

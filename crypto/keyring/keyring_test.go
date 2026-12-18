@@ -2011,6 +2011,52 @@ func TestRenameKey(t *testing.T) {
 	}
 }
 
+func TestSetAccount(t *testing.T) {
+	dir := t.TempDir()
+	kr, err := New("accounts", BackendTest, dir, nil, getCodec())
+	require.NoError(t, err)
+	k := newKeyRecord(t, kr, "key")
+	natural, err := k.GetAddress()
+	require.NoError(t, err)
+	acc := sdk.AccAddress("rekeyed_account_____").String()
+
+	recorder := kr.(AccountRecorder)
+	require.Error(t, recorder.SetAccount("key", "chain-1", "not-an-address"))
+	require.Error(t, recorder.SetAccount("missing", "chain-1", acc))
+	require.NoError(t, recorder.SetAccount("key", "chain-1", acc))
+
+	// the entry persists and only applies to its chain; the key's address and
+	// address lookup are unchanged
+	kr, err = New("accounts", BackendTest, dir, nil, getCodec())
+	require.NoError(t, err)
+	k, err = kr.Key("key")
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"chain-1": acc}, k.Accounts)
+	got, err := k.GetAccount("chain-1")
+	require.NoError(t, err)
+	require.Equal(t, acc, got.String())
+	got, err = k.GetAccount("chain-2")
+	require.NoError(t, err)
+	require.Equal(t, natural, got)
+	addr, err := k.GetAddress()
+	require.NoError(t, err)
+	require.Equal(t, natural, addr)
+	_, err = kr.KeyByAddress(natural)
+	require.NoError(t, err)
+
+	// Rename keeps the entry
+	require.NoError(t, kr.Rename("key", "renamed"))
+	k, err = kr.Key("renamed")
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"chain-1": acc}, k.Accounts)
+
+	// an empty address removes the entry
+	require.NoError(t, kr.(AccountRecorder).SetAccount("renamed", "chain-1", ""))
+	k, err = kr.Key("renamed")
+	require.NoError(t, err)
+	require.Empty(t, k.Accounts)
+}
+
 // TestChangeBcrypt tests the compatibility from upstream Bcrypt and our own
 func TestChangeBcrypt(t *testing.T) {
 	pw := []byte("somepassword!")

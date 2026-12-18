@@ -338,6 +338,7 @@ replace github.com/cosmos/cosmos-sdk/enterprise/poa => ../..
 // Here are the short-lived replace from the Cosmos SDK
 // Replace here are pending PRs, or version to be tagged
 replace cosmossdk.io/api => ../../../../api
+replace cosmossdk.io/client/v2 => ../../../../client/v2
 
 // Below are the long-lived replace of the SimApp
 replace (

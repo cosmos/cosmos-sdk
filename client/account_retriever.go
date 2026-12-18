@@ -32,12 +32,13 @@ type MockAccountRetriever struct {
 	ReturnAccNum, ReturnAccSeq uint64
 }
 
-func (mar MockAccountRetriever) GetAccount(_ Context, _ sdk.AccAddress) (Account, error) {
-	return nil, nil
+func (mar MockAccountRetriever) GetAccount(_ Context, addr sdk.AccAddress) (Account, error) {
+	return TestAccount{Address: addr, Num: mar.ReturnAccNum, Seq: mar.ReturnAccSeq}, nil
 }
 
-func (mar MockAccountRetriever) GetAccountWithHeight(_ Context, _ sdk.AccAddress) (Account, int64, error) {
-	return nil, 0, nil
+func (mar MockAccountRetriever) GetAccountWithHeight(clientCtx Context, addr sdk.AccAddress) (Account, int64, error) {
+	acc, err := mar.GetAccount(clientCtx, addr)
+	return acc, 0, err
 }
 
 func (mar MockAccountRetriever) EnsureExists(_ Context, _ sdk.AccAddress) error {

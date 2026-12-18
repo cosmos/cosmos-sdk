@@ -8,7 +8,7 @@ replace github.com/cosmos/cosmos-sdk => ../..
 replace github.com/cosmos/cosmos-sdk/tools/systemtests => ../../tools/systemtests
 
 require (
-	github.com/cometbft/cometbft v0.40.0
+	github.com/cometbft/cometbft v0.40.1
 	github.com/cosmos/cosmos-sdk v0.55.0
 	github.com/cosmos/cosmos-sdk/tools/systemtests v0.0.0-00010101000000-000000000000
 	github.com/creachadair/tomledit v0.0.29

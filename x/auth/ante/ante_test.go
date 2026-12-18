@@ -97,6 +97,29 @@ func TestSimulateGasCost(t *testing.T) {
 }
 
 // Test various error cases in the AnteHandler control flow.
+// TestAnteHandlerStoredPubKeyNotHashingToAddress checks that an account whose stored pubkey doesn't hash to its
+// address accepts txs signed by that key and rejects ones carrying the key that does.
+func TestAnteHandlerStoredPubKeyNotHashingToAddress(t *testing.T) {
+	suite := SetupTestSuite(t, false)
+	suite.bankKeeper.EXPECT().SendCoinsFromAccountToModule(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+
+	ownPriv, _, addr := testdata.KeyTestPubAddr()
+	storedPriv, _, _ := testdata.KeyTestPubAddr()
+	acc := suite.accountKeeper.NewAccountWithAddress(suite.ctx, addr)
+	require.NoError(t, acc.SetPubKey(storedPriv.PubKey()))
+	suite.accountKeeper.SetAccount(suite.ctx, acc)
+
+	msgs := []sdk.Msg{testdata.NewTestMsg(addr)}
+	deliver := func(priv cryptotypes.PrivKey) error {
+		suite.txBuilder = suite.clientCtx.TxConfig.NewTxBuilder()
+		_, err := suite.DeliverMsgs(t, []cryptotypes.PrivKey{priv}, msgs, testdata.NewTestFeeAmount(), testdata.NewTestGasLimit(),
+			[]uint64{acc.GetAccountNumber()}, []uint64{0}, suite.ctx.ChainID(), false)
+		return err
+	}
+	require.ErrorIs(t, deliver(ownPriv), sdkerrors.ErrInvalidPubKey)
+	require.NoError(t, deliver(storedPriv))
+}
+
 func TestAnteHandlerSigErrors(t *testing.T) {
 	// This test requires the accounts to not be set, so we create them here
 	priv0, _, addr0 := testdata.KeyTestPubAddr()

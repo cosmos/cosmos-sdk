@@ -34,8 +34,9 @@ type SignerExtractionAdapter interface {
 
 var _ SignerExtractionAdapter = DefaultSignerExtractionAdapter{}
 
-// DefaultSignerExtractionAdapter is the default implementation of SignerExtractionAdapter. It extracts the signers
-// from a cosmos-sdk tx via GetSignaturesV2.
+// DefaultSignerExtractionAdapter is the default implementation of SignerExtractionAdapter. It pairs each signer
+// address from GetSigners with the sequence of the signature at the same index in GetSignaturesV2. The address is
+// not derived from the signature's pubkey, which may be omitted or, for a rekeyed account, hash to another address.
 type DefaultSignerExtractionAdapter struct{}
 
 // NewDefaultSignerExtractionAdapter constructs a new DefaultSignerExtractionAdapter instance
@@ -55,12 +56,17 @@ func (DefaultSignerExtractionAdapter) GetSigners(tx sdk.Tx) ([]SignerData, error
 		return nil, err
 	}
 
+	addrs, err := sigTx.GetSigners()
+	if err != nil {
+		return nil, err
+	}
+	if len(addrs) != len(sigs) {
+		return nil, fmt.Errorf("tx has %d signers but %d signatures", len(addrs), len(sigs))
+	}
+
 	signers := make([]SignerData, len(sigs))
 	for i, sig := range sigs {
-		signers[i] = NewSignerData(
-			sig.PubKey.Address().Bytes(),
-			sig.Sequence,
-		)
+		signers[i] = NewSignerData(addrs[i], sig.Sequence)
 	}
 
 	return signers, nil

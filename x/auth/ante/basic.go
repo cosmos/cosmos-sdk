@@ -4,9 +4,12 @@ import (
 	"slices"
 	"time"
 
+	cmtmldsa65 "github.com/cometbft/cometbft/crypto/mldsa65"
+
 	errorsmod "cosmossdk.io/errors"
 
 	"github.com/cosmos/cosmos-sdk/codec/legacy"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
@@ -123,37 +126,66 @@ func (cgts ConsumeTxSizeGasDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 				continue
 			}
 
-			var pubkey cryptotypes.PubKey
-
-			acc := cgts.ak.GetAccount(ctx, signer)
-
-			// use placeholder simSecp256k1Pubkey if sig is nil
-			if acc == nil || acc.GetPubKey() == nil {
-				pubkey = simSecp256k1Pubkey
-			} else {
+			// size the missing signature for the stored pubkey, else the tx pubkey, else a secp256k1 placeholder
+			pubkey := cryptotypes.PubKey(simSecp256k1Pubkey)
+			if acc := cgts.ak.GetAccount(ctx, signer); acc != nil && acc.GetPubKey() != nil {
 				pubkey = acc.GetPubKey()
+			} else if i < n && sigs[i].PubKey != nil {
+				pubkey = sigs[i].PubKey
 			}
 
-			// use stdsignature to mock the size of a full signature
-			simSig := legacytx.StdSignature{ //nolint:staticcheck // SA1019: legacytx.StdSignature is deprecated
-				Signature: simSecp256k1Sig[:],
-				PubKey:    pubkey,
-			}
-
-			sigBz := legacy.Cdc.MustMarshal(simSig)
-			cost := storetypes.Gas(len(sigBz) + 6)
-
-			// If the pubkey is a multi-signature pubkey, then we estimate for the maximum
-			// number of signers.
-			if _, ok := pubkey.(*multisig.LegacyAminoPubKey); ok {
-				cost *= params.TxSigLimit
-			}
-
-			ctx.GasMeter().ConsumeGas(params.TxSizeCostPerByte*cost, "txSize")
+			ctx.GasMeter().ConsumeGas(params.TxSizeCostPerByte*simSigTxSize(pubkey, params.TxSigLimit), "txSize")
 		}
 	}
 
 	return next(ctx, tx, simulate)
+}
+
+// simSigTxSize estimates the bytes a missing signature for pubkey adds to a tx.
+func simSigTxSize(pubkey cryptotypes.PubKey, txSigLimit uint64) storetypes.Gas {
+	cost := stdSigTxSize(pubkey, len(simSecp256k1Sig))
+	// If the pubkey is a multi-signature pubkey, then we estimate for the maximum
+	// number of signers.
+	if _, ok := pubkey.(*multisig.LegacyAminoPubKey); ok {
+		cost *= txSigLimit
+	}
+	// Keys with larger signatures than secp256k1, such as ML-DSA-65, are sized for them.
+	if size := simSigSize(pubkey); size > len(simSecp256k1Sig) {
+		cost = max(cost, stdSigTxSize(pubkey, size))
+	}
+	return cost
+}
+
+// stdSigTxSize returns the encoded size of a legacytx.StdSignature with a sigSize byte signature.
+func stdSigTxSize(pubkey cryptotypes.PubKey, sigSize int) storetypes.Gas {
+	simSig := legacytx.StdSignature{ //nolint:staticcheck // SA1019: legacytx.StdSignature is deprecated
+		Signature: make([]byte, sigSize),
+		PubKey:    pubkey,
+	}
+	bz, err := legacy.Cdc.Marshal(simSig)
+	if err != nil {
+		// Amino doesn't register every key type (e.g. secp256r1), so fall back to the
+		// secp256k1 placeholder, which has the same encoded length as secp256r1.
+		simSig.PubKey = simSecp256k1Pubkey
+		bz = legacy.Cdc.MustMarshal(simSig)
+	}
+	return storetypes.Gas(len(bz) + 6)
+}
+
+// simSigSize returns an upper bound on the size of a signature by pubkey, summing over multisig members.
+func simSigSize(pubkey cryptotypes.PubKey) int {
+	switch pk := pubkey.(type) {
+	case *mldsa65.PubKey:
+		return cmtmldsa65.SignatureSize
+	case *multisig.LegacyAminoPubKey:
+		size := 0
+		for _, sub := range pk.GetPubKeys() {
+			size += simSigSize(sub)
+		}
+		return size
+	default:
+		return len(simSecp256k1Sig)
+	}
 }
 
 // isIncompleteSignature tests whether SignatureData is fully filled in for simulation purposes

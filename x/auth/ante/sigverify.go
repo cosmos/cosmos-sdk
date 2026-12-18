@@ -90,25 +90,31 @@ func (spkd SetPubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate b
 		}
 
 		// PublicKey was omitted from slice since it has already been set in context
-		if pk == nil {
-			if !simulate {
-				continue
-			}
-			pk = simSecp256k1Pubkey
-		}
-		// Only make check if simulate=false
-		if !simulate && !bytes.Equal(pk.Address(), signers[i]) && ctx.IsSigverifyTx() {
-			return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey,
-				"pubKey does not match signer address %s with signer index: %d", signerStrs[i], i)
+		if pk == nil && !simulate {
+			continue
 		}
 
 		acc, err := GetSignerAcc(ctx, spkd.ak, signers[i])
 		if err != nil {
 			return ctx, err
 		}
-		// account already has pubkey set, no need to reset
-		if acc.GetPubKey() != nil {
+		check := !simulate && ctx.IsSigverifyTx()
+
+		// A stored pubkey need not hash to the signer address, so a tx pubkey must equal it instead.
+		if storedPk := acc.GetPubKey(); storedPk != nil {
+			if check && !pk.Equals(storedPk) {
+				return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey,
+					"pubKey does not match the stored pubkey of signer %s with signer index: %d", signerStrs[i], i)
+			}
 			continue
+		}
+
+		if pk == nil {
+			pk = simSecp256k1Pubkey
+		}
+		if check && !bytes.Equal(pk.Address(), signers[i]) {
+			return ctx, errorsmod.Wrapf(sdkerrors.ErrInvalidPubKey,
+				"pubKey does not match signer address %s with signer index: %d", signerStrs[i], i)
 		}
 		err = acc.SetPubKey(pk)
 		if err != nil {

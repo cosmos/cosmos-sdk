@@ -73,6 +73,63 @@ func TestSetPubKey(t *testing.T) {
 	}
 }
 
+// TestSetPubKey_StoredPubKey checks that once an account has a pubkey, which need not hash to its address, a tx
+// pubkey must equal it.
+func TestSetPubKey_StoredPubKey(t *testing.T) {
+	suite := SetupTestSuite(t, true)
+	spkd := sdk.ChainAnteDecorators(ante.NewSetPubKeyDecorator(suite.accountKeeper))
+
+	testCases := []struct {
+		name      string
+		stored    bool // whether the account stores the other key
+		txKey     string
+		simulate  bool
+		sigverify bool
+		expErr    error
+	}{
+		{"stored key that doesn't hash to address", true, "other", false, true, nil},
+		{"key hashing to address differs from stored key", true, "own", false, true, sdkerrors.ErrInvalidPubKey},
+		{"nil tx pubkey with stored key", true, "nil", false, true, nil},
+		{"mismatch skipped in simulate", true, "own", true, true, nil},
+		{"mismatch skipped without sigverify", true, "own", false, false, nil},
+		{"no stored key, key not hashing to address", false, "other", false, true, sdkerrors.ErrInvalidPubKey},
+		{"no stored key, key hashing to address", false, "own", false, true, nil},
+	}
+	for i, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, ownPub, addr := testdata.KeyTestPubAddr()
+			_, otherPub, _ := testdata.KeyTestPubAddr()
+			acc := suite.accountKeeper.NewAccountWithAddress(suite.ctx, addr)
+			require.NoError(t, acc.SetAccountNumber(uint64(i+1000)))
+			if tc.stored {
+				require.NoError(t, acc.SetPubKey(otherPub))
+			}
+			suite.accountKeeper.SetAccount(suite.ctx, acc)
+
+			txPub := map[string]cryptotypes.PubKey{"own": ownPub, "other": otherPub, "nil": nil}[tc.txKey]
+			suite.txBuilder = suite.clientCtx.TxConfig.NewTxBuilder()
+			require.NoError(t, suite.txBuilder.SetMsgs(testdata.NewTestMsg(addr)))
+			require.NoError(t, suite.txBuilder.SetSignatures(signing.SignatureV2{
+				PubKey: txPub,
+				Data:   &signing.SingleSignatureData{SignMode: signing.SignMode_SIGN_MODE_DIRECT},
+			}))
+
+			ctx, err := spkd(suite.ctx.WithIsSigverifyTx(tc.sigverify), suite.txBuilder.GetTx(), tc.simulate)
+			require.ErrorIs(t, err, tc.expErr)
+			if err != nil {
+				return
+			}
+			want := otherPub
+			if !tc.stored {
+				want = txPub
+			}
+			pk, err := suite.accountKeeper.GetPubKey(ctx, addr)
+			require.NoError(t, err)
+			require.True(t, want.Equals(pk))
+		})
+	}
+}
+
 // TestSetPubKey_UnorderedNoEvents tests that when the tx is unordered, the sequence event is not emitted.
 func TestSetPubKey_UnorderedNoEvents(t *testing.T) {
 	suite := SetupTestSuite(t, true)

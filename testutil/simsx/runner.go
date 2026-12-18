@@ -373,6 +373,7 @@ func NewSimulationAppInstance[T SimulationApp](
 	})
 	appOptions := make(simtestutil.AppOptionsMap)
 	appOptions[flags.FlagHome] = workDir
+	appOptions[flags.FlagChainID] = tCfg.ChainID
 	// Sync pruning: async pruning starts a goroutine per IAVL store that runs until
 	// the store is closed, and BaseApp.Close does not close the stores, so every
 	// finished seed would keep its whole in-memory state alive.

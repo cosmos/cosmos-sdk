@@ -2,6 +2,10 @@ module cosmossdk.io/tests/systemtests
 
 go 1.27.5
 
+// Here are the short-lived replace from the Cosmos SDK
+// Replace here are pending PRs, or version to be tagged
+replace cosmossdk.io/api => ../../api
+
 // always use latest versions in tests
 replace github.com/cosmos/cosmos-sdk => ../..
 

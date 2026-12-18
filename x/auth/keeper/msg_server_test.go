@@ -128,6 +128,7 @@ func (s *KeeperTestSuite) TestUpdateParamsAuthority() {
 		SigVerifyCostED25519:   694,
 		SigVerifyCostSecp256k1: 511,
 		SigVerifyCostMlDsa65:   750,
+		PubKeyRotationCost:     types.DefaultPubKeyRotationCost,
 	}
 
 	s.Run("fallback to keeper authority", func() {

@@ -15,14 +15,7 @@ func Migrate(ctx context.Context, params collections.Item[types.Params]) error {
 		return err
 	}
 
+	// Not validated: params added by later versions are still unset here.
 	p.SigVerifyCostMlDsa65 = types.DefaultSigVerifyCostMlDsa65
-	if err = p.Validate(); err != nil {
-		return err
-	}
-
-	if err = params.Set(ctx, p); err != nil {
-		return err
-	}
-
-	return nil
+	return params.Set(ctx, p)
 }

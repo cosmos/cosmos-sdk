@@ -9,6 +9,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"cosmossdk.io/collections"
+
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/query"
@@ -244,4 +246,30 @@ func (s queryServer) AccountInfo(ctx context.Context, req *types.QueryAccountInf
 			Sequence:      account.GetSequence(),
 		},
 	}, nil
+}
+
+// RekeyedAccounts returns, in address order, the accounts whose current pubkey's natural address is req.Address.
+func (s queryServer) RekeyedAccounts(ctx context.Context, req *types.QueryRekeyedAccountsRequest) (*types.QueryRekeyedAccountsResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "empty request")
+	}
+
+	if req.Address == "" {
+		return nil, status.Error(codes.InvalidArgument, "address cannot be empty")
+	}
+
+	addr, err := s.k.addressCodec.StringToBytes(req.Address)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	accounts, pageRes, err := query.CollectionPaginate(ctx, s.k.Accounts.Indexes.Rekey, req.Pagination,
+		func(key collections.Pair[sdk.AccAddress, sdk.AccAddress], _ collections.NoValue) (string, error) {
+			return s.k.addressCodec.BytesToString(key.K2())
+		}, query.WithCollectionPaginationPairPrefix[sdk.AccAddress, sdk.AccAddress](addr))
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+
+	return &types.QueryRekeyedAccountsResponse{Accounts: accounts, Pagination: pageRes}, nil
 }

@@ -60,4 +60,10 @@ message Params {
   uint64 sig_verify_cost_ed25519   = 4 [(gogoproto.customname) = "SigVerifyCostED25519"];
   uint64 sig_verify_cost_secp256k1 = 5 [(gogoproto.customname) = "SigVerifyCostSecp256k1"];
   uint64 sig_verify_cost_mldsa65   = 6 [(gogoproto.customname) = "SigVerifyCostMlDsa65"];
+  // pub_key_rotation_enabled controls whether accounts may rotate their public
+  // key with MsgRotatePubKey.
+  bool pub_key_rotation_enabled = 7;
+  // pub_key_rotation_cost is the gas MsgRotatePubKey charges on top of the
+  // normal tx gas.
+  uint64 pub_key_rotation_cost = 8;
 }

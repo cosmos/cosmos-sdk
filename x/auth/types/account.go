@@ -1,7 +1,6 @@
 package types
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -116,22 +115,26 @@ func (acc *BaseAccount) SetSequence(seq uint64) error {
 	return nil
 }
 
-// Validate checks for errors on the account fields
+// Validate checks for errors on the account fields. The pubkey need not hash
+// to the address, since a rekeyed account keeps its address.
 func (acc BaseAccount) Validate() error {
 	if acc.Address == "" || acc.PubKey == nil {
 		return nil
 	}
 
-	accAddr, err := sdk.AccAddressFromBech32(acc.Address)
-	if err != nil {
-		return err
-	}
+	_, err := sdk.AccAddressFromBech32(acc.Address)
+	return err
+}
 
-	if !bytes.Equal(acc.GetPubKey().Address().Bytes(), accAddr.Bytes()) {
-		return errors.New("account address and pubkey address do not match")
+// RekeyedPubKeyAddress returns pk's natural address and whether an account at
+// addr holding pk is rekeyed: pk is set, is not a ModuleCredential, and does not
+// hash to addr.
+func RekeyedPubKeyAddress(addr sdk.AccAddress, pk cryptotypes.PubKey) (sdk.AccAddress, bool) {
+	if _, isModule := pk.(*ModuleCredential); pk == nil || isModule {
+		return nil, false
 	}
-
-	return nil
+	natural := sdk.AccAddress(pk.Address())
+	return natural, !natural.Equals(addr)
 }
 
 // UnpackInterfaces implements UnpackInterfacesMessage.UnpackInterfaces

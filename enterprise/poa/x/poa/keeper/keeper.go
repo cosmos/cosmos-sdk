@@ -15,6 +15,7 @@
 package keeper
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -302,14 +303,17 @@ func (k *Keeper) UpdateParams(ctx sdk.Context, params types.Params) error {
 	return k.params.Set(ctx, params)
 }
 
-// ValidateOperatorAndConsensusPubKeyDifferent validates that the operator address
-// and consensus pubkey are derived from different keys.
+// ValidateOperatorAndConsensusPubKeyDifferent validates that the consensus
+// pubkey differs from both the key the operator address derives from and the
+// operator account's stored pubkey, which differ once the account has rotated
+// its key.
 //
 // Returns an error if:
 // - The operator address is invalid
 // - The pubkey cannot be unpacked
-// - The operator address derives from the same key as the consensus pubkey
-func (k *Keeper) ValidateOperatorAndConsensusPubKeyDifferent(operatorAddress string, pubKeyAny *codectypes.Any) error {
+// - The operator address derives from the consensus pubkey
+// - The operator account's stored pubkey is the consensus pubkey
+func (k *Keeper) ValidateOperatorAndConsensusPubKeyDifferent(ctx context.Context, operatorAddress string, pubKeyAny *codectypes.Any) error {
 	operatorAddr, err := sdk.AccAddressFromBech32(operatorAddress)
 	if err != nil {
 		return errors.Wrap(err, "invalid operator address")
@@ -326,6 +330,13 @@ func (k *Keeper) ValidateOperatorAndConsensusPubKeyDifferent(operatorAddress str
 		return errors.Wrapf(
 			types.ErrSameKeyForOperatorAndConsensus,
 			"operator address %s derives from the consensus pubkey - these must be different keys",
+			operatorAddress,
+		)
+	}
+	if acc := k.authKeeper.GetAccount(ctx, operatorAddr); acc != nil && acc.GetPubKey() != nil && pubKey.Equals(acc.GetPubKey()) {
+		return errors.Wrapf(
+			types.ErrSameKeyForOperatorAndConsensus,
+			"operator account %s uses the consensus pubkey - these must be different keys",
 			operatorAddress,
 		)
 	}

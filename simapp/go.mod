@@ -1,6 +1,6 @@
 module cosmossdk.io/simapp
 
-go 1.27.4
+go 1.27.5
 
 require (
 	cosmossdk.io/api v1.1.0

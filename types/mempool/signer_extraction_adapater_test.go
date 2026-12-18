@@ -25,10 +25,15 @@ func (n nonVerifiableTx) GetMsgsV2() ([]proto.Message, error) {
 }
 
 func TestDefaultSignerExtractor(t *testing.T) {
-	accounts := simtypes.RandomAccounts(rand.New(rand.NewSource(0)), 1)
+	accounts := simtypes.RandomAccounts(rand.New(rand.NewSource(0)), 2)
 	sa := accounts[0].Address
 	ext := mempool.NewDefaultSignerExtractionAdapter()
 	goodTx := testTx{id: 0, priority: 0, nonce: 0, address: sa}
+	rekeyedTx := testTx{address: sa, keyAddr: accounts[1].Address}
+	nilPubKeyTx := testTx{address: sa, nilPubKey: true}
+	mismatchTx := &sigErrTx{getSigs: func() ([]txsigning.SignatureV2, error) {
+		return []txsigning.SignatureV2{{}}, nil
+	}}
 	badTx := &sigErrTx{getSigs: func() ([]txsigning.SignatureV2, error) {
 		return nil, fmt.Errorf("error")
 	}}
@@ -41,6 +46,9 @@ func TestDefaultSignerExtractor(t *testing.T) {
 		err  error
 	}{
 		{name: "valid tx extracts sigs", tx: goodTx, sea: ext, err: nil},
+		{name: "pubkey hashing to another address uses signer", tx: rekeyedTx, sea: ext, err: nil},
+		{name: "nil pubkey uses signer", tx: nilPubKeyTx, sea: ext, err: nil},
+		{name: "signer and signature count mismatch fails", tx: mismatchTx, sea: ext, err: fmt.Errorf("err")},
 		{name: "invalid tx fails on sig", tx: badTx, sea: ext, err: fmt.Errorf("err")},
 		{name: "non-verifiable tx fails on conversion", tx: nonSigVerify, sea: ext, err: fmt.Errorf("tx of type %T does not implement SigVerifiableTx", nonSigVerify)},
 	}

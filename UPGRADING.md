@@ -31,6 +31,8 @@ The headline changes in this release are the removal of three legacy surfaces (`
     * [Fee Allocation Migration](#fee-allocation-migration)
 * [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
     * [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
+* [x/auth (unreleased)](#xauth-unreleased)
+    * [Stored Pubkey Check](#stored-pubkey-check)
 
 ## Breaking Changes
 
@@ -333,3 +335,11 @@ Genesis import applies the same trim. `InitGenesis` now compares the imported al
 ### Periodic Vesting Overflow Check
 
 `PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
+
+## x/auth (unreleased)
+
+### Stored Pubkey Check
+
+`SetPubKeyDecorator` now checks a tx pubkey against the signer's stored pubkey when one is set, and only checks that it hashes to the signer address when none is set ([ADR-034](docs/architecture/adr-034-account-rekeying.md)). An existing account whose stored pubkey doesn't hash to its address (possible through `BaseAccount.SetPubKey` or `AccountKeeper.SetAccount`) used to reject every tx that carried its pubkey, and now accepts txs signed by that stored key. A tx that carries a pubkey differing from the stored one now fails in `SetPubKeyDecorator` with `ErrInvalidPubKey`, including on `RecheckTx`, rather than at signature verification. This is state machine breaking, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed.
+
+Custom `SignerExtractionAdapter`s and mempools that derive the sender from `sig.PubKey.Address()` should use `GetSigners()` instead, as `DefaultSignerExtractionAdapter` now does: the pubkey may be omitted or hash to another address.

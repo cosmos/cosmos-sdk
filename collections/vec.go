@@ -29,9 +29,17 @@ const (
 // The second is the elements which is a map, whose prefix is the provided prefix with a suffix
 // which equals to VecElementsPrefixSuffix, the name is also suffixed with VecElementsNameSuffix.
 func NewVec[T any](sb *SchemaBuilder, prefix Prefix, name string, vc codec.ValueCodec[T]) Vec[T] {
+	lengthPrefix := make(Prefix, len(prefix)+1)
+	copy(lengthPrefix, prefix)
+	lengthPrefix[len(prefix)] = VecLengthPrefixSuffix
+
+	elementsPrefix := make(Prefix, len(prefix)+1)
+	copy(elementsPrefix, prefix)
+	elementsPrefix[len(prefix)] = VecElementsPrefixSuffix
+
 	return Vec[T]{
-		length:   NewItem(sb, append(prefix, VecLengthPrefixSuffix), name+VecLengthNameSuffix, Uint64Value),
-		elements: NewMap(sb, append(prefix, VecElementsPrefixSuffix), name+VecElementsNameSuffix, Uint64Key, vc),
+		length:   NewItem(sb, lengthPrefix, name+VecLengthNameSuffix, Uint64Value),
+		elements: NewMap(sb, elementsPrefix, name+VecElementsNameSuffix, Uint64Key, vc),
 	}
 }
 

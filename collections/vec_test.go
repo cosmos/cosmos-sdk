@@ -61,3 +61,29 @@ func TestVec(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "bar", v)
 }
+
+func TestVecPrefixAliasing(t *testing.T) {
+	sk, ctx := deps()
+	schemaBuilder := NewSchemaBuilder(sk)
+
+	prefix := make(Prefix, 1, 2)
+	prefix[0] = 0x42
+
+	vec := NewVec(schemaBuilder, prefix, "vec", StringValue)
+	_, err := schemaBuilder.Build()
+	require.NoError(t, err)
+
+	require.Equal(t, []byte{0x42, VecLengthPrefixSuffix}, vec.length.prefix)
+	require.Equal(t, []byte{0x42, VecElementsPrefixSuffix}, vec.elements.prefix)
+
+	require.NoError(t, vec.Push(ctx, "foo"))
+
+	iter, err := vec.Iterate(ctx, nil)
+	require.NoError(t, err)
+	defer iter.Close()
+
+	require.True(t, iter.Valid())
+	k, err := iter.Key()
+	require.NoError(t, err)
+	require.Equal(t, uint64(0), k)
+}

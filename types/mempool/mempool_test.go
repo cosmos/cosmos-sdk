@@ -55,6 +55,8 @@ type testTx struct {
 	strAddress string
 	unordered  bool
 	timeout    *time.Time
+	// noPubKey leaves the pubkey out of the signature
+	noPubKey bool
 }
 
 // GetTimeoutTimeStamp implements types.TxWithUnordered.
@@ -70,18 +72,17 @@ func (tx testTx) GetUnordered() bool {
 	return tx.unordered
 }
 
-func (tx testTx) GetSigners() ([][]byte, error) { panic("not implemented") }
+func (tx testTx) GetSigners() ([][]byte, error) { return [][]byte{tx.address}, nil }
 
 func (tx testTx) GetPubKeys() ([]cryptotypes.PubKey, error) { panic("not implemented") }
 
 func (tx testTx) GetSignaturesV2() (res []txsigning.SignatureV2, err error) {
-	res = append(res, txsigning.SignatureV2{
-		PubKey:   testPubKey{address: tx.address},
-		Data:     nil,
-		Sequence: tx.nonce,
-	})
+	sig := txsigning.SignatureV2{Sequence: tx.nonce}
+	if !tx.noPubKey {
+		sig.PubKey = testPubKey{address: tx.address}
+	}
 
-	return res, nil
+	return append(res, sig), nil
 }
 
 var (

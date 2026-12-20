@@ -57,10 +57,21 @@ func (DefaultSignerExtractionAdapter) GetSigners(tx sdk.Tx) ([]SignerData, error
 
 	signers := make([]SignerData, len(sigs))
 	for i, sig := range sigs {
-		signers[i] = NewSignerData(
-			sig.PubKey.Address().Bytes(),
-			sig.Sequence,
-		)
+		var addr []byte
+		if sig.PubKey != nil {
+			addr = sig.PubKey.Address()
+		} else {
+			// a tx may leave out the pubkey its account stores
+			addrs, err := sigTx.GetSigners()
+			if err != nil {
+				return nil, err
+			}
+			if len(addrs) != len(sigs) {
+				return nil, fmt.Errorf("tx has %d signers but %d signatures", len(addrs), len(sigs))
+			}
+			addr = addrs[i]
+		}
+		signers[i] = NewSignerData(addr, sig.Sequence)
 	}
 
 	return signers, nil

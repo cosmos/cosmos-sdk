@@ -50,6 +50,8 @@ type Factory struct {
 	signMode           signing.SignMode
 	simulateAndExecute bool
 	preprocessTxHook   client.PreprocessTxFn
+	// storedPubKey is the pubkey the signer's account stores, see prepare.
+	storedPubKey cryptotypes.PubKey
 }
 
 // NewFactoryCLI creates a new Factory.
@@ -446,6 +448,7 @@ func (f Factory) BuildSimTx(msgs ...sdk.Msg) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
+	pk = SignerInfoPubKey(f.storedPubKey, pk)
 
 	// Create an empty signature literal as the ante handler will populate with a
 	// sentinel pubkey.
@@ -533,6 +536,14 @@ func (f Factory) getSimSignatureData(pk cryptotypes.PubKey) (signing.SignatureDa
 // A new Factory with the updated fields will be returned.
 // Note: When in offline mode, the Prepare does nothing and returns the original factory.
 func (f Factory) Prepare(clientCtx client.Context) (Factory, error) {
+	fc, err := f.prepare(clientCtx)
+	fc.storedPubKey = nil
+	return fc, err
+}
+
+// prepare is Prepare for BroadcastTx, which signs the tx it prepares: it
+// keeps the pubkey the account stores, see SignerInfoPubKey.
+func (f Factory) prepare(clientCtx client.Context) (Factory, error) {
 	if f.sequence > 0 && f.unordered {
 		return f, errors.New("unordered transactions must not have sequence values set")
 	}
@@ -543,8 +554,12 @@ func (f Factory) Prepare(clientCtx client.Context) (Factory, error) {
 	fc := f
 	from := clientCtx.FromAddress
 
-	if err := fc.accountRetriever.EnsureExists(clientCtx, from); err != nil {
+	acc, err := fc.accountRetriever.GetAccount(clientCtx, from)
+	if err != nil {
 		return fc, err
+	}
+	if acc != nil {
+		fc.storedPubKey = acc.GetPubKey()
 	}
 
 	initNum, initSeq := fc.accountNumber, fc.sequence

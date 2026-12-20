@@ -3,6 +3,7 @@ package iavl
 import (
 	"bytes"
 	crand "crypto/rand"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -210,6 +211,29 @@ func TestIAVLStoreNoNilSet(t *testing.T) {
 	require.Panics(t, func() { iavlStore.Set([]byte(""), []byte("value")) }, "setting an empty key should panic")
 
 	require.Panics(t, func() { iavlStore.Set([]byte("key"), nil) }, "setting a nil value should panic")
+}
+
+type failingSetTree struct {
+	Tree
+	err error
+}
+
+func (t failingSetTree) Set(_, _ []byte) (bool, error) {
+	return false, t.err
+}
+
+func TestIAVLStoreSetPanicsOnTreeError(t *testing.T) {
+	db := dbm.NewMemDB()
+	tree, _ := newAlohaTree(t, db)
+	setErr := errors.New("iavl set failed")
+	store := &Store{
+		tree:   failingSetTree{Tree: tree, err: setErr},
+		logger: log.NewNopLogger(),
+	}
+
+	require.PanicsWithValue(t, setErr, func() {
+		store.Set([]byte("hello"), []byte("world"))
+	})
 }
 
 func TestIAVLIterator(t *testing.T) {

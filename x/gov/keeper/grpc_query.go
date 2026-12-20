@@ -262,8 +262,13 @@ func (q queryServer) TallyResult(ctx context.Context, req *v1.QueryTallyResultRe
 
 	default:
 		// proposal is in voting period
+		// Tally removes the proposal's votes from the store, which is only
+		// wanted when the proposal ends. Run it on a cached context and
+		// discard the writes so the query does not delete votes when it is
+		// called with a writable context.
+		cacheCtx, _ := sdk.UnwrapSDKContext(ctx).CacheContext()
 		var err error
-		_, _, tallyResult, err = q.k.Tally(ctx, proposal)
+		_, _, tallyResult, err = q.k.Tally(cacheCtx, proposal)
 		if err != nil {
 			return nil, err
 		}

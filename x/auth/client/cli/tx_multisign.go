@@ -17,6 +17,7 @@ import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
 	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/crypto/types/multisig"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
@@ -175,8 +176,9 @@ func makeMultiSignCmd() func(cmd *cobra.Command, args []string) (err error) {
 			}
 		}
 
+		sigOnly, _ := cmd.Flags().GetBool(flagSigOnly)
 		sigV2 := signingtypes.SignatureV2{
-			PubKey:   multisigPub,
+			PubKey:   txPubKey(clientCtx, addr, multisigPub, sigOnly),
 			Data:     multisigSig,
 			Sequence: txFactory.Sequence(),
 		}
@@ -185,8 +187,6 @@ func makeMultiSignCmd() func(cmd *cobra.Command, args []string) (err error) {
 		if err != nil {
 			return err
 		}
-
-		sigOnly, _ := cmd.Flags().GetBool(flagSigOnly)
 
 		var json []byte
 		json, err = marshalSignatureJSON(txCfg, txBuilder, sigOnly)
@@ -304,16 +304,19 @@ func makeBatchMultisignCmd() func(cmd *cobra.Command, args []string) error {
 		defer closeFunc()
 		clientCtx.WithOutput(cmd.OutOrStdout())
 
+		pubKey, err := k.GetPubKey()
+		if err != nil {
+			return err
+		}
+		multisigPub := pubKey.(*kmultisig.LegacyAminoPubKey)
+		sigOnly, _ := cmd.Flags().GetBool(flagSigOnly)
+		txPk := txPubKey(clientCtx, addr, multisigPub, sigOnly)
+
 		for i := 0; scanner.Scan(); i++ {
 			txBldr, err := txCfg.WrapTxBuilder(scanner.Tx())
 			if err != nil {
 				return err
 			}
-			pubKey, err := k.GetPubKey()
-			if err != nil {
-				return err
-			}
-			multisigPub := pubKey.(*kmultisig.LegacyAminoPubKey)
 			multisigSig := multisig.NewMultisig(len(multisigPub.PubKeys))
 
 			anyPk, err := codectypes.NewAnyWithValue(multisigPub)
@@ -351,7 +354,7 @@ func makeBatchMultisignCmd() func(cmd *cobra.Command, args []string) error {
 			}
 
 			sigV2 := signingtypes.SignatureV2{
-				PubKey:   multisigPub,
+				PubKey:   txPk,
 				Data:     multisigSig,
 				Sequence: txFactory.Sequence(),
 			}
@@ -361,7 +364,6 @@ func makeBatchMultisignCmd() func(cmd *cobra.Command, args []string) error {
 				return err
 			}
 
-			sigOnly, _ := cmd.Flags().GetBool(flagSigOnly)
 			var json []byte
 			json, err = marshalSignatureJSON(txCfg, txBldr, sigOnly)
 			if err != nil {
@@ -420,4 +422,18 @@ func getMultisigRecord(clientCtx client.Context, name string) (*keyring.Record, 
 	}
 
 	return multisigRecord, nil
+}
+
+// txPubKey returns the pubkey a tx from the multisig account addr carries, see
+// tx.SignerInfoPubKey. A signature-only output keeps it, as it tells whose the
+// signature is.
+func txPubKey(clientCtx client.Context, addr sdk.AccAddress, pubKey cryptotypes.PubKey, sigOnly bool) cryptotypes.PubKey {
+	if sigOnly || clientCtx.Offline {
+		return pubKey
+	}
+	acc, err := clientCtx.AccountRetriever.GetAccount(clientCtx, addr)
+	if err != nil || acc == nil {
+		return pubKey
+	}
+	return tx.SignerInfoPubKey(acc.GetPubKey(), pubKey)
 }

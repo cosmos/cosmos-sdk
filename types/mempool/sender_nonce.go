@@ -12,7 +12,6 @@ import (
 	"github.com/huandu/skiplist"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
-	"github.com/cosmos/cosmos-sdk/x/auth/signing"
 )
 
 var (
@@ -130,17 +129,16 @@ func (snm *SenderNonceMempool) Insert(_ context.Context, tx sdk.Tx, option Inser
 
 	memTx := NewPooledTx(tx, option.GasWanted)
 
-	sigs, err := tx.(signing.SigVerifiableTx).GetSignaturesV2()
+	signers, err := DefaultSignerExtractionAdapter{}.GetSigners(tx)
 	if err != nil {
 		return err
 	}
-	if len(sigs) == 0 {
+	if len(signers) == 0 {
 		return fmt.Errorf("tx must have at least one signer")
 	}
 
-	sig := sigs[0]
-	sender := sdk.AccAddress(sig.PubKey.Address()).String()
-	nonce, err := ChooseNonce(sig.Sequence, tx)
+	sender := signers[0].Signer.String()
+	nonce, err := ChooseNonce(signers[0].Sequence, tx)
 	if err != nil {
 		return err
 	}
@@ -221,17 +219,16 @@ func (snm *SenderNonceMempool) CountTx() int {
 func (snm *SenderNonceMempool) Remove(tx sdk.Tx) error {
 	snm.mtx.Lock()
 	defer snm.mtx.Unlock()
-	sigs, err := tx.(signing.SigVerifiableTx).GetSignaturesV2()
+	signers, err := DefaultSignerExtractionAdapter{}.GetSigners(tx)
 	if err != nil {
 		return err
 	}
-	if len(sigs) == 0 {
+	if len(signers) == 0 {
 		return fmt.Errorf("tx must have at least one signer")
 	}
 
-	sig := sigs[0]
-	sender := sdk.AccAddress(sig.PubKey.Address()).String()
-	nonce, err := ChooseNonce(sig.Sequence, tx)
+	sender := signers[0].Signer.String()
+	nonce, err := ChooseNonce(signers[0].Sequence, tx)
 	if err != nil {
 		return err
 	}

@@ -209,6 +209,12 @@ func (s *MempoolTestSuite) TestTxNotFoundOnSender() {
 	require.NoError(t, err)
 	err = mp.Remove(tx)
 	require.Equal(t, mempool.ErrTxNotFound, err)
+
+	// a tx that leaves out its pubkey has the same sender
+	txSender.noPubKey = true
+	require.NoError(t, mp.Remove(txSender))
+	require.NoError(t, mp.Insert(ctx, txSender, mempool.InsertOption{}))
+	require.Equal(t, 1, mp.CountTx())
 }
 
 func (s *MempoolTestSuite) TestUnorderedTx() {

@@ -71,7 +71,7 @@ func GenerateOrBroadcastTxWithFactory(clientCtx client.Context, txf Factory, msg
 // given set of messages. It will also simulate gas requirements if necessary.
 // It will return an error upon failure.
 func BroadcastTx(clientCtx client.Context, txf Factory, msgs ...sdk.Msg) error {
-	txf, err := txf.Prepare(clientCtx)
+	txf, err := txf.prepare(clientCtx)
 	if err != nil {
 		return err
 	}
@@ -243,6 +243,16 @@ func checkMultipleSigners(tx authsigning.Tx) error {
 	return nil
 }
 
+// SignerInfoPubKey returns the pubkey a tx signed with pubKey carries. It
+// carries none if stored, the pubkey the signer's account stores and the chain
+// verifies against, is the same and over 256 bytes, such as an ML-DSA-65 one.
+func SignerInfoPubKey(stored, pubKey cryptotypes.PubKey) cryptotypes.PubKey {
+	if stored != nil && len(pubKey.Bytes()) > 256 && stored.Equals(pubKey) {
+		return nil
+	}
+	return pubKey
+}
+
 // Sign signs a given tx with a named key. The bytes signed over are canonical.
 // The resulting signature will be added to the transaction builder overwriting the previous
 // ones if overwrite=true (otherwise, the signature will be appended).
@@ -273,6 +283,7 @@ func Sign(ctx context.Context, txf Factory, name string, txBuilder client.TxBuil
 	if err != nil {
 		return err
 	}
+	txPubKey := SignerInfoPubKey(txf.storedPubKey, pubKey)
 
 	signerData := authsigning.SignerData{
 		ChainID:       txf.chainID,
@@ -295,7 +306,7 @@ func Sign(ctx context.Context, txf Factory, name string, txBuilder client.TxBuil
 		Signature: nil,
 	}
 	sig := signing.SignatureV2{
-		PubKey:   pubKey,
+		PubKey:   txPubKey,
 		Data:     &sigData,
 		Sequence: txf.Sequence(),
 	}
@@ -340,7 +351,7 @@ func Sign(ctx context.Context, txf Factory, name string, txBuilder client.TxBuil
 		Signature: sigBytes,
 	}
 	sig = signing.SignatureV2{
-		PubKey:   pubKey,
+		PubKey:   txPubKey,
 		Data:     &sigData,
 		Sequence: txf.Sequence(),
 	}

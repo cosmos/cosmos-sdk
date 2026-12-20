@@ -41,6 +41,7 @@ func TestDefaultSignerExtractor(t *testing.T) {
 		err  error
 	}{
 		{name: "valid tx extracts sigs", tx: goodTx, sea: ext, err: nil},
+		{name: "tx without a pubkey extracts sigs", tx: testTx{address: sa, noPubKey: true}, sea: ext, err: nil},
 		{name: "invalid tx fails on sig", tx: badTx, sea: ext, err: fmt.Errorf("err")},
 		{name: "non-verifiable tx fails on conversion", tx: nonSigVerify, sea: ext, err: fmt.Errorf("tx of type %T does not implement SigVerifiableTx", nonSigVerify)},
 	}

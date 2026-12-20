@@ -287,9 +287,15 @@ func TestSign(t *testing.T) {
 	k2, err := kb.NewAccount(from2, seed, "", path, hd.Secp256k1)
 	requireT.NoError(err)
 
+	from3 := "test_key3"
+	k3, _, err := kb.NewMnemonic(from3, keyring.English, path, keyring.DefaultBIP39Passphrase, hd.MlDsa65)
+	requireT.NoError(err)
+
 	pubKey1, err := k1.GetPubKey()
 	requireT.NoError(err)
 	pubKey2, err := k2.GetPubKey()
+	requireT.NoError(err)
+	pubKey3, err := k3.GetPubKey()
 	requireT.NoError(err)
 	requireT.NotEqual(pubKey1.Bytes(), pubKey2.Bytes())
 	t.Log("Pub keys:", pubKey1, pubKey2)
@@ -300,6 +306,9 @@ func TestSign(t *testing.T) {
 		WithSignMode(signingtypes.SignMode_SIGN_MODE_DIRECT)
 	txfAmino := txfDirect.
 		WithSignMode(signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
+	// the signer's account stores a pubkey
+	txfStored1, txfStored3 := txfDirect, txfDirect
+	txfStored1.storedPubKey, txfStored3.storedPubKey = pubKey1, pubKey3
 	addr1, err := k1.GetAddress()
 	requireT.NoError(err)
 	addr2, err := k2.GetAddress()
@@ -397,6 +406,26 @@ func TestSign(t *testing.T) {
 			[]cryptotypes.PubKey{pubKey1},
 			nil,
 		},
+
+		/**** test a pubkey the signer's account stores ****/
+		{
+			"stored: should leave out a large pubkey",
+			txfStored3, txbSimple, from3, true,
+			[]cryptotypes.PubKey{nil},
+			nil,
+		},
+		{
+			"stored: should carry a small pubkey",
+			txfStored1, txbSimple, from1, true,
+			[]cryptotypes.PubKey{pubKey1},
+			nil,
+		},
+		{
+			"stored: should carry another pubkey",
+			txfStored1, txbSimple, from3, true,
+			[]cryptotypes.PubKey{pubKey3},
+			nil,
+		},
 	}
 
 	var prevSigs []signingtypes.SignatureV2
@@ -415,6 +444,17 @@ func TestSign(t *testing.T) {
 			}
 		})
 	}
+
+	// the simulated tx leaves the pubkey out as the signed one does
+	bz, err := txfStored3.WithFromName(from3).WithSimulateAndExecute(true).BuildSimTx(msg2)
+	requireT.NoError(err)
+	var (
+		raw      txtypes.TxRaw
+		authInfo txtypes.AuthInfo
+	)
+	requireT.NoError(cdc.Unmarshal(bz, &raw))
+	requireT.NoError(cdc.Unmarshal(raw.AuthInfoBytes, &authInfo))
+	requireT.Nil(authInfo.SignerInfos[0].PublicKey)
 }
 
 func TestPreprocessHook(t *testing.T) {
@@ -482,6 +522,10 @@ func testSigners(require *require.Assertions, tr signing.Tx, pks ...cryptotypes.
 	require.NoError(err)
 	require.Len(sigs, len(pks))
 	for i := range pks {
+		if pks[i] == nil {
+			require.Nil(sigs[i].PubKey)
+			continue
+		}
 		require.True(sigs[i].PubKey.Equals(pks[i]), "Signature is signed with a wrong pubkey. Got: %s, expected: %s", sigs[i].PubKey, pks[i])
 	}
 	return sigs

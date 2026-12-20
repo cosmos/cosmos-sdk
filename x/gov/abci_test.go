@@ -416,6 +416,72 @@ func TestTickPassedVotingPeriod(t *testing.T) {
 	}
 }
 
+// TestEndBlockerRemovesVotesAtFinalization verifies that finalization still
+// removes the votes of a proposal whose voting period has ended. The tally
+// itself no longer removes them, because the gov query server computes tallies
+// for proposals that are still in their voting period.
+func TestEndBlockerRemovesVotesAtFinalization(t *testing.T) {
+	suite := createTestSuite(t)
+	app := suite.App
+	ctx := app.NewContext(false)
+	addrs := simtestutil.AddTestAddrs(suite.BankKeeper, suite.StakingKeeper, ctx, 10, valTokens)
+	SortAddresses(addrs)
+
+	_, err := app.FinalizeBlock(&abci.RequestFinalizeBlock{
+		Height: app.LastBlockHeight() + 1,
+		Hash:   app.LastCommitID().Hash,
+	})
+	require.NoError(t, err)
+
+	govMsgSvr := keeper.NewMsgServerImpl(suite.GovKeeper)
+
+	proposalCoins := sdk.Coins{sdk.NewCoin(sdk.DefaultBondDenom, suite.StakingKeeper.TokensFromConsensusPower(ctx, 5))}
+	newProposalMsg, err := v1.NewMsgSubmitProposal([]sdk.Msg{mkTestLegacyContent(t)}, proposalCoins, addrs[0].String(), "", "Proposal", "description of proposal", false)
+	require.NoError(t, err)
+
+	res, err := govMsgSvr.SubmitProposal(ctx, newProposalMsg)
+	require.NoError(t, err)
+	proposalID := res.ProposalId
+
+	newHeader := ctx.BlockHeader()
+	newHeader.Time = ctx.BlockHeader().Time.Add(time.Second)
+	ctx = ctx.WithBlockHeader(newHeader)
+
+	_, err = govMsgSvr.Deposit(ctx, v1.NewMsgDeposit(addrs[1], proposalID, proposalCoins))
+	require.NoError(t, err)
+
+	proposal, err := suite.GovKeeper.Proposals.Get(ctx, proposalID)
+	require.NoError(t, err)
+	require.Equal(t, v1.StatusVotingPeriod, proposal.Status)
+
+	voters := []sdk.AccAddress{addrs[2], addrs[3]}
+	require.NoError(t, suite.GovKeeper.AddVote(ctx, proposalID, voters[0], v1.NewNonSplitVoteOption(v1.OptionYes), ""))
+	require.NoError(t, suite.GovKeeper.AddVote(ctx, proposalID, voters[1], v1.NewNonSplitVoteOption(v1.OptionNo), ""))
+
+	for _, addr := range voters {
+		_, err := suite.GovKeeper.Votes.Get(ctx, collections.Join(proposalID, addr))
+		require.NoError(t, err, "vote should exist before finalization")
+	}
+
+	params, err := suite.GovKeeper.Params.Get(ctx)
+	require.NoError(t, err)
+
+	newHeader = ctx.BlockHeader()
+	newHeader.Time = ctx.BlockHeader().Time.Add(*params.MaxDepositPeriod).Add(*params.VotingPeriod)
+	ctx = ctx.WithBlockHeader(newHeader)
+
+	require.NoError(t, gov.EndBlocker(ctx, suite.GovKeeper))
+
+	proposal, err = suite.GovKeeper.Proposals.Get(ctx, proposalID)
+	require.NoError(t, err)
+	require.NotEqual(t, v1.StatusVotingPeriod, proposal.Status, "proposal should be finalized")
+
+	for _, addr := range voters {
+		_, err := suite.GovKeeper.Votes.Get(ctx, collections.Join(proposalID, addr))
+		require.ErrorIs(t, err, collections.ErrNotFound, "vote should be removed at finalization")
+	}
+}
+
 func TestProposalPassedEndblocker(t *testing.T) {
 	testcases := []struct {
 		name      string

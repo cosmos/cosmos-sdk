@@ -173,7 +173,7 @@ func (k Keeper) CancelProposal(ctx context.Context, proposalID uint64, proposer 
 	}
 
 	if proposal.VotingStartTime != nil {
-		err = k.deleteVotes(ctx, proposal.Id)
+		err = k.DeleteVotes(ctx, proposal.Id)
 		if err != nil {
 			return err
 		}

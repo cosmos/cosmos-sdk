@@ -2,9 +2,11 @@ package ante
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"time"
 
 	"google.golang.org/protobuf/types/known/anypb"
@@ -106,6 +108,7 @@ func (spkd SetPubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate b
 		if err != nil {
 			return ctx, err
 		}
+		ctx = withSignerAcc(ctx, acc)
 		// account already has pubkey set, no need to reset
 		if acc.GetPubKey() != nil {
 			continue
@@ -203,6 +206,7 @@ func (sgcd SigGasConsumeDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simula
 		if err != nil {
 			return ctx, err
 		}
+		ctx = withSignerAcc(ctx, signerAcc)
 
 		pubKey := signerAcc.GetPubKey()
 
@@ -358,6 +362,7 @@ func (svd SigVerificationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 		if err != nil {
 			return ctx, err
 		}
+		ctx = withSignerAcc(ctx, acc)
 
 		// retrieve pubkey
 		pubKey := acc.GetPubKey()
@@ -507,11 +512,13 @@ func NewIncrementSequenceDecorator(ak AccountKeeper) IncrementSequenceDecorator 
 }
 
 func (isd IncrementSequenceDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate bool, next sdk.AnteHandler) (sdk.Context, error) {
+	// the last signature decorator: what follows loads the accounts anew
+	nextCtx := ctx.WithValue(signerAccsKey{}, nil)
 	if utx, ok := tx.(sdk.TxWithUnordered); ok && utx.GetUnordered() {
 		if !isd.ak.UnorderedTransactionsEnabled() {
 			return ctx, errorsmod.Wrap(sdkerrors.ErrNotSupported, "unordered transactions are disabled")
 		}
-		return next(ctx, tx, simulate)
+		return next(nextCtx, tx, simulate)
 	}
 	sigTx, ok := tx.(authsigning.SigVerifiableTx)
 	if !ok {
@@ -525,7 +532,16 @@ func (isd IncrementSequenceDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 	}
 
 	for _, signer := range signers {
-		acc := isd.ak.GetAccount(ctx, signer)
+		acc, err := GetSignerAcc(ctx, isd.ak, signer)
+		if err != nil {
+			return ctx, err
+		}
+		if sk, ok := isd.ak.(sequenceKeeper); ok {
+			if err := sk.IncrementSequence(ctx, acc); err != nil {
+				return ctx, err
+			}
+			continue
+		}
 		if err := acc.SetSequence(acc.GetSequence() + 1); err != nil {
 			panic(err)
 		}
@@ -533,7 +549,12 @@ func (isd IncrementSequenceDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, sim
 		isd.ak.SetAccount(ctx, acc)
 	}
 
-	return next(ctx, tx, simulate)
+	return next(nextCtx, tx, simulate)
+}
+
+// sequenceKeeper is an AccountKeeper that advances sequences itself.
+type sequenceKeeper interface {
+	IncrementSequence(ctx context.Context, acc sdk.AccountI) error
 }
 
 // ValidateSigCountDecorator takes in Params and returns errors if there are too many signatures in the tx for the given params
@@ -653,11 +674,34 @@ func ConsumeMultisignatureVerificationGas(
 // GetSignerAcc returns an account for a given address that is expected to sign
 // a transaction.
 func GetSignerAcc(ctx sdk.Context, ak AccountKeeper, addr sdk.AccAddress) (sdk.AccountI, error) {
+	accs, _ := ctx.Value(signerAccsKey{}).([]sdk.AccountI)
+	for _, acc := range accs {
+		if addr.Equals(acc.GetAddress()) {
+			return acc, nil
+		}
+	}
 	if acc := ak.GetAccount(ctx, addr); acc != nil {
 		return acc, nil
 	}
 
 	return nil, errorsmod.Wrapf(sdkerrors.ErrUnknownAddress, "account %s does not exist", addr)
+}
+
+// signerAccsKey is the context key of the signer accounts that the signature
+// decorators, from SetPubKeyDecorator to IncrementSequenceDecorator, pass on
+// to the next one, so that a tx reads each from the store once. A decorator
+// placed between them must not change a signer's account.
+type signerAccsKey struct{}
+
+// withSignerAcc returns a context in which GetSignerAcc gives acc.
+func withSignerAcc(ctx sdk.Context, acc sdk.AccountI) sdk.Context {
+	accs, _ := ctx.Value(signerAccsKey{}).([]sdk.AccountI)
+	for _, a := range accs {
+		if a.GetAddress().Equals(acc.GetAddress()) {
+			return ctx
+		}
+	}
+	return ctx.WithValue(signerAccsKey{}, append(slices.Clip(accs), acc))
 }
 
 // CountSubKeys counts the total number of keys for a multi-sig public key.

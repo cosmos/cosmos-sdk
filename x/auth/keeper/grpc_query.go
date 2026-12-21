@@ -52,6 +52,7 @@ func (s queryServer) Accounts(ctx context.Context, req *types.QueryAccountsReque
 		s.k.Accounts,
 		req.Pagination,
 		func(_ sdk.AccAddress, value sdk.AccountI) (*codectypes.Any, error) {
+			s.k.withSequence(ctx, value)
 			return codectypes.NewAnyWithValue(value)
 		},
 	)

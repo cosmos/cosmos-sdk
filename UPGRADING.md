@@ -333,3 +333,12 @@ Genesis import applies the same trim. `InitGenesis` now compares the imported al
 ### Periodic Vesting Overflow Check
 
 `PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
+
+## x/auth (unreleased)
+
+### Signer Account Sequences and Loading
+
+The gas of every tx changes ([#27088](https://github.com/cosmos/cosmos-sdk/pull/27088)), so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed.
+
+* The sequence of an account whose pubkey is over 256 bytes is kept in the `Sequences` collection (store prefix `93`). `GetAccount`, `IterateAccounts`, the `Accounts` query and genesis export return it, but the account record read straight from the store, as through `AccountKeeper.Accounts` or a store query with a proof, can hold an older one.
+* The decorators from `SetPubKeyDecorator` to `IncrementSequenceDecorator` share the signer accounts they load, so a custom decorator placed between them must not change a signer's account.

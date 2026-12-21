@@ -77,8 +77,21 @@ type AccountsIndexes struct {
 
 func (a AccountsIndexes) IndexesList() []collections.Index[sdk.AccAddress, sdk.AccountI] {
 	return []collections.Index[sdk.AccAddress, sdk.AccountI]{
-		a.Number,
+		numberIndex{a.Number},
 	}
+}
+
+// numberIndex is the Number index, except that it leaves the entry of an
+// account whose number does not change in place.
+type numberIndex struct {
+	*indexes.Unique[uint64, sdk.AccAddress, sdk.AccountI]
+}
+
+func (i numberIndex) Reference(ctx context.Context, addr sdk.AccAddress, acc sdk.AccountI, lazyOldValue func() (sdk.AccountI, error)) error {
+	if old, err := lazyOldValue(); err == nil && old.GetAccountNumber() == acc.GetAccountNumber() {
+		return nil
+	}
+	return i.Unique.Reference(ctx, addr, acc, lazyOldValue)
 }
 
 // AccountKeeper encodes/decodes accounts using the go-amino (binary)
@@ -108,6 +121,8 @@ type AccountKeeper struct {
 	AccountNumber   collections.Sequence
 	Accounts        *collections.IndexedMap[sdk.AccAddress, sdk.AccountI, AccountsIndexes]
 	UnorderedNonces collections.KeySet[collections.Pair[int64, []byte]]
+	// Sequences holds sequences IncrementSequence keeps apart from accounts.
+	Sequences collections.Map[sdk.AccAddress, uint64]
 }
 
 type InitOption func(*AccountKeeper)
@@ -152,6 +167,7 @@ func NewAccountKeeper(
 		AccountNumber:   collections.NewSequence(sb, types.GlobalAccountNumberKey, "account_number"), //nolint:staticcheck // kept in place for the migration
 		Accounts:        collections.NewIndexedMap(sb, types.AddressStoreKeyPrefix, "accounts", sdk.AccAddressKey, codec.CollInterfaceValue[sdk.AccountI](cdc), NewAccountIndexes(sb)),
 		UnorderedNonces: collections.NewKeySet(sb, types.UnorderedNoncesKey, "unordered_nonces", collections.PairKeyCodec(collections.Int64Key, collections.BytesKey)),
+		Sequences:       collections.NewMap(sb, types.SequencesKey, "sequences", sdk.AccAddressKey, collections.Uint64Value),
 	}
 	schema, err := sb.Build()
 	if err != nil {

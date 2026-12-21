@@ -2,6 +2,7 @@ package ante
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 
 	errorsmod "cosmossdk.io/errors"
@@ -123,14 +124,13 @@ func (dfd DeductFeeDecorator) checkDeductFee(ctx sdk.Context, sdkTx sdk.Tx, fee 
 		deductFeesFrom = feeGranterAddr
 	}
 
-	deductFeesFromAcc := dfd.accountKeeper.GetAccount(ctx, deductFeesFrom)
-	if deductFeesFromAcc == nil {
+	if !hasAccount(ctx, dfd.accountKeeper, deductFeesFrom) {
 		return sdkerrors.ErrUnknownAddress.Wrapf("fee payer address: %s does not exist", deductFeesFrom)
 	}
 
 	// deduct the fees
 	if !fee.IsZero() {
-		err := DeductFees(dfd.bankKeeper, ctx, deductFeesFromAcc, fee)
+		err := deductFees(dfd.bankKeeper, ctx, deductFeesFrom, fee)
 		if err != nil {
 			return err
 		}
@@ -151,14 +151,29 @@ func (dfd DeductFeeDecorator) checkDeductFee(ctx sdk.Context, sdkTx sdk.Tx, fee 
 // DeductFees deducts fees from the given account and sends them to the
 // module configured via FeeRecipientModule.
 func DeductFees(bankKeeper types.BankKeeper, ctx sdk.Context, acc sdk.AccountI, fees sdk.Coins) error {
+	return deductFees(bankKeeper, ctx, acc.GetAddress(), fees)
+}
+
+func deductFees(bankKeeper types.BankKeeper, ctx sdk.Context, addr sdk.AccAddress, fees sdk.Coins) error {
 	if !fees.IsValid() {
 		return errorsmod.Wrapf(sdkerrors.ErrInsufficientFee, "invalid fee amount: %s", fees)
 	}
 
-	err := bankKeeper.SendCoinsFromAccountToModule(ctx, acc.GetAddress(), FeeRecipientModule, fees)
+	err := bankKeeper.SendCoinsFromAccountToModule(ctx, addr, FeeRecipientModule, fees)
 	if err != nil {
 		return errorsmod.Wrapf(sdkerrors.ErrInsufficientFunds, "%s", err.Error())
 	}
 
 	return nil
+}
+
+// hasAccount reports whether addr has an account, without loading it when
+// the keeper can tell.
+func hasAccount(ctx sdk.Context, ak AccountKeeper, addr sdk.AccAddress) bool {
+	if hk, ok := ak.(interface {
+		HasAccount(ctx context.Context, addr sdk.AccAddress) bool
+	}); ok {
+		return hk.HasAccount(ctx, addr)
+	}
+	return ak.GetAccount(ctx, addr) != nil
 }

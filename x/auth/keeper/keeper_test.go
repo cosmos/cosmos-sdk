@@ -225,6 +225,33 @@ func (suite *KeeperTestSuite) TestInitGenesis() {
 	suite.Require().NotZero(feeCollector.GetAccountNumber()&(uint64(1)<<63), "fee_collector should have hash-based ID")
 }
 
+func (suite *KeeperTestSuite) TestAccountNumberIndex() {
+	ctx, ak, require := suite.ctx, suite.accountKeeper, suite.Require()
+	addr := sdk.AccAddress(ed25519.GenPrivKey().PubKey().Address())
+	acc := ak.NewAccountWithAddress(ctx, addr)
+	ak.SetAccount(ctx, acc)
+	number := acc.GetAccountNumber()
+	setGas := func() uint64 {
+		before := ctx.GasMeter().GasConsumed()
+		ak.SetAccount(ctx, acc)
+		return ctx.GasMeter().GasConsumed() - before
+	}
+	byNumber := func(number uint64) sdk.AccAddress {
+		addr, _ := ak.Accounts.Indexes.Number.MatchExact(ctx, number)
+		return addr
+	}
+
+	// a write of the same number leaves the entry in place
+	sameNumber := setGas()
+	require.Equal(addr, byNumber(number))
+
+	// a write of another number moves it
+	require.NoError(acc.SetAccountNumber(number + 1))
+	require.Greater(setGas(), sameNumber)
+	require.Nil(byNumber(number))
+	require.Equal(addr, byNumber(number+1))
+}
+
 func (suite *KeeperTestSuite) TestIncrementSequence() {
 	ctx, ak, require := suite.ctx, suite.accountKeeper, suite.Require()
 	mlDsa, err := mldsa65.GenPrivKey()

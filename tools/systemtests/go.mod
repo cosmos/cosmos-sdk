@@ -1,4 +1,4 @@
-go 1.27.4
+go 1.27.5
 
 module github.com/cosmos/cosmos-sdk/tools/systemtests
 
@@ -10,7 +10,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	github.com/tidwall/gjson v1.21.3
 	github.com/tidwall/sjson v1.2.12
-	google.golang.org/grpc v1.85.1
+	google.golang.org/grpc v1.86.0
 )
 
 require (

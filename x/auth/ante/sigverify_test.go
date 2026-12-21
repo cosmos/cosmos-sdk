@@ -1,6 +1,7 @@
 package ante_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -23,6 +24,7 @@ import (
 	txtypes "github.com/cosmos/cosmos-sdk/types/tx"
 	"github.com/cosmos/cosmos-sdk/types/tx/signing"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
+	"github.com/cosmos/cosmos-sdk/x/auth/keeper"
 	"github.com/cosmos/cosmos-sdk/x/auth/migrations/legacytx"
 	authsign "github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtx "github.com/cosmos/cosmos-sdk/x/auth/tx"
@@ -356,6 +358,17 @@ func TestSigIntegration(t *testing.T) {
 	require.Equal(t, initialSigCost*uint64(len(privs)), doubleCost-initialCost)
 }
 
+// countingAccountKeeper counts the accounts loaded from the store.
+type countingAccountKeeper struct {
+	keeper.AccountKeeper
+	loads *int
+}
+
+func (k countingAccountKeeper) GetAccount(ctx context.Context, addr sdk.AccAddress) sdk.AccountI {
+	*k.loads++
+	return k.AccountKeeper.GetAccount(ctx, addr)
+}
+
 func runSigDecorators(t *testing.T, params types.Params, _ bool, privs ...cryptotypes.PrivKey) (storetypes.Gas, error) {
 	t.Helper()
 
@@ -390,10 +403,15 @@ func runSigDecorators(t *testing.T, params types.Params, _ bool, privs ...crypto
 	tx, err := suite.CreateTestTx(suite.ctx, privs, accNums, accSeqs, suite.ctx.ChainID(), signing.SignMode_SIGN_MODE_DIRECT)
 	require.NoError(t, err)
 
-	spkd := ante.NewSetPubKeyDecorator(suite.accountKeeper)
-	svgc := ante.NewSigGasConsumeDecorator(suite.accountKeeper, ante.DefaultSigVerificationGasConsumer)
-	svd := ante.NewSigVerificationDecorator(suite.accountKeeper, suite.clientCtx.TxConfig.SignModeHandler())
-	antehandler := sdk.ChainAnteDecorators(spkd, svgc, svd)
+	loads := 0
+	ak := countingAccountKeeper{suite.accountKeeper, &loads}
+	suite.bankKeeper.EXPECT().SendCoinsFromAccountToModule(gomock.Any(), gomock.Any(), types.FeeCollectorName, feeAmount).Return(nil)
+	dfd := ante.NewDeductFeeDecorator(ak, suite.bankKeeper, nil, nil)
+	spkd := ante.NewSetPubKeyDecorator(ak)
+	svgc := ante.NewSigGasConsumeDecorator(ak, ante.DefaultSigVerificationGasConsumer)
+	svd := ante.NewSigVerificationDecorator(ak, suite.clientCtx.TxConfig.SignModeHandler())
+	isd := ante.NewIncrementSequenceDecorator(ak)
+	antehandler := sdk.ChainAnteDecorators(dfd, spkd, svgc, svd, isd)
 
 	txBytes, err := suite.clientCtx.TxConfig.TxEncoder()(tx)
 	require.NoError(t, err)
@@ -403,6 +421,14 @@ func runSigDecorators(t *testing.T, params types.Params, _ bool, privs ...crypto
 	before := suite.ctx.GasMeter().GasConsumed()
 	ctx, err := antehandler(suite.ctx, tx, false)
 	after := ctx.GasMeter().GasConsumed()
+
+	// the decorators load each signer account once, and what follows them
+	// loads it anew, with the advanced sequence
+	require.Equal(t, len(privs), loads)
+	acc, accErr := ante.GetSignerAcc(ctx, ak, sdk.AccAddress(privs[0].PubKey().Address()))
+	require.NoError(t, accErr)
+	require.Equal(t, uint64(1), acc.GetSequence())
+	require.Equal(t, len(privs)+1, loads)
 
 	return after - before, err
 }

@@ -10,6 +10,8 @@ import (
 	"github.com/cosmos/cosmos-sdk/baseapp"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/keys/ed25519"
+	"github.com/cosmos/cosmos-sdk/crypto/keys/mldsa65"
+	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
 	"github.com/cosmos/cosmos-sdk/runtime"
 	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil"
@@ -221,4 +223,48 @@ func (suite *KeeperTestSuite) TestInitGenesis() {
 	feeCollector = suite.accountKeeper.GetModuleAccount(ctx, "fee_collector")
 	suite.Require().NotNil(feeCollector)
 	suite.Require().NotZero(feeCollector.GetAccountNumber()&(uint64(1)<<63), "fee_collector should have hash-based ID")
+}
+
+func (suite *KeeperTestSuite) TestIncrementSequence() {
+	ctx, ak, require := suite.ctx, suite.accountKeeper, suite.Require()
+	mlDsa, err := mldsa65.GenPrivKey()
+	require.NoError(err)
+
+	for _, tc := range []struct {
+		name   string
+		pubKey cryptotypes.PubKey
+		apart  bool // whether the sequence is kept apart from the account
+	}{
+		{"small pubkey", ed25519.GenPrivKey().PubKey(), false},
+		{"large pubkey", mlDsa.PubKey(), true},
+	} {
+		suite.Run(tc.name, func() {
+			addr := sdk.AccAddress(tc.pubKey.Address())
+			acc := ak.NewAccountWithAddress(ctx, addr)
+			require.NoError(acc.SetPubKey(tc.pubKey))
+			ak.SetAccount(ctx, acc)
+
+			require.NoError(ak.IncrementSequence(ctx, acc))
+			require.Equal(uint64(1), acc.GetSequence())
+			require.NoError(ak.IncrementSequence(ctx, ak.GetAccount(ctx, addr)))
+			require.Equal(uint64(2), ak.GetAccount(ctx, addr).GetSequence())
+			for _, a := range ak.GetAllAccounts(ctx) {
+				if a.GetAddress().Equals(addr) {
+					require.Equal(uint64(2), a.GetSequence())
+				}
+			}
+
+			stored, err := ak.Accounts.Get(ctx, addr)
+			require.NoError(err)
+			require.Equal(tc.apart, stored.GetSequence() == 0)
+			has, err := ak.Sequences.Has(ctx, addr)
+			require.NoError(err)
+			require.Equal(tc.apart, has)
+
+			ak.RemoveAccount(ctx, ak.GetAccount(ctx, addr))
+			has, err = ak.Sequences.Has(ctx, addr)
+			require.NoError(err)
+			require.False(has)
+		})
+	}
 }

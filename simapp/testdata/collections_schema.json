@@ -6,6 +6,7 @@
       "account_number prefix=02 key=no_key value=uint64 key_codec=collections.noKey value_codec=codec.keyToValueCodec[uint64]",
       "accounts prefix=01 key=sdk.AccAddress value=<nil> key_codec=types.genericAddressKey[github.com/cosmos/cosmos-sdk/types.AccAddress] value_codec=codec.collInterfaceValue[github.com/cosmos/cosmos-sdk/types.AccountI]",
       "params prefix=00 key=no_key value=github.com/cosmos/gogoproto/cosmos.auth.v1beta1.Params key_codec=collections.noKey value_codec=*codec.collValue[github.com/cosmos/cosmos-sdk/x/auth/types.Params,*github.com/cosmos/cosmos-sdk/x/auth/types.Params]",
+      "sequences prefix=5D key=sdk.AccAddress value=uint64 key_codec=types.genericAddressKey[github.com/cosmos/cosmos-sdk/types.AccAddress] value_codec=codec.keyToValueCodec[uint64]",
       "unordered_nonces prefix=5A key=Pair[int64, bytes] value=no_value key_codec=collections.pairKeyCodec[int64,[]uint8] value_codec=collections.NoValue"
     ]
   },

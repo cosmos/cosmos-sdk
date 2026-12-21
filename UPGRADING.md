@@ -31,6 +31,8 @@ The headline changes in this release are the removal of three legacy surfaces (`
     * [Fee Allocation Migration](#fee-allocation-migration)
 * [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
     * [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
+* [x/authz (unreleased)](#xauthz-unreleased)
+    * [Grant Expiry Queue Cleanup](#grant-expiry-queue-cleanup)
 
 ## Breaking Changes
 
@@ -333,3 +335,11 @@ Genesis import applies the same trim. `InitGenesis` now compares the imported al
 ### Periodic Vesting Overflow Check
 
 `PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
+
+## x/authz (unreleased)
+
+### Grant Expiry Queue Cleanup
+
+The keeper now deletes the grant expiry queue entry when its last grant is removed, instead of storing an empty entry ([#27001](https://github.com/cosmos/cosmos-sdk/issues/27001)). This happens when the last grant at an expiration is revoked, or when it is re-granted with a different or no expiration. Before, the empty entry stayed in the store until its expiration and counted against the 200 grants pruned per begin block.
+
+The stored state differs from earlier releases for the same transactions, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Empty entries already in state are not touched: they are removed when their expiration passes, as before.

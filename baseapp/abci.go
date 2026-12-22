@@ -1451,6 +1451,16 @@ func (bapp *BaseApp) CreateQueryContextWithCheckHeader(height int64, prove, chec
 			}
 		}
 	}
+
+	// Give the query the consensus params stored at its height, as block
+	// contexts have, so checks that read them (for example x/staking's allowed
+	// validator key types) also run in queries and simulations. The read is not
+	// charged to the query's gas meter, and missing params are left empty.
+	if bapp.paramStore != nil {
+		if cp, err := bapp.paramStore.Get(ctx.WithGasMeter(storetypes.NewInfiniteGasMeter())); err == nil {
+			ctx = ctx.WithConsensusParams(cp)
+		}
+	}
 	return ctx, nil
 }
 

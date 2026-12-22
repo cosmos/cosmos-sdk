@@ -883,6 +883,34 @@ func TestABCI_CreateQueryContext(t *testing.T) {
 	}
 }
 
+// TestABCI_CreateQueryContext_ConsensusParams checks that a query context has the
+// chain's consensus params, as block contexts do. Without them, checks that read
+// the params (such as x/staking's allowed validator key types) are skipped in
+// queries and simulations, so a query can report success for a message that a
+// block refuses.
+func TestABCI_CreateQueryContext_ConsensusParams(t *testing.T) {
+	t.Parallel()
+	suite := NewBaseAppSuite(t)
+	cp := &cmtproto.ConsensusParams{
+		Block:     &cmtproto.BlockParams{MaxBytes: 200000, MaxGas: 10_000_000},
+		Validator: &cmtproto.ValidatorParams{PubKeyTypes: []string{"ml_dsa_65"}},
+	}
+	_, err := suite.baseApp.InitChain(&abci.RequestInitChain{ConsensusParams: cp})
+	require.NoError(t, err)
+	_, err = suite.baseApp.FinalizeBlock(&abci.RequestFinalizeBlock{Height: 1})
+	require.NoError(t, err)
+	_, err = suite.baseApp.Commit()
+	require.NoError(t, err)
+
+	ctx, err := suite.baseApp.CreateQueryContext(0, false)
+	require.NoError(t, err)
+	got := ctx.ConsensusParams()
+	require.NotNil(t, got.Validator, "query context has no validator params")
+	require.Equal(t, cp.Validator.PubKeyTypes, got.Validator.PubKeyTypes)
+	require.NotNil(t, got.Block)
+	require.Equal(t, cp.Block.MaxGas, got.Block.MaxGas)
+}
+
 func TestABCI_CreateQueryContextWithCheckHeader(t *testing.T) {
 	t.Parallel()
 	app := getQueryBaseapp(t)

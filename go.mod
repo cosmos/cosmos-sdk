@@ -13,7 +13,7 @@ require (
 	github.com/99designs/keyring v1.2.2
 	github.com/RoaringBitmap/roaring/v2 v2.33.3
 	github.com/bgentry/speakeasy v0.2.0
-	github.com/bits-and-blooms/bitset v1.30.0
+	github.com/bits-and-blooms/bitset v1.30.1
 	github.com/chzyer/readline v1.5.1
 	github.com/cockroachdb/errors v1.14.0
 	github.com/cometbft/cometbft v0.40.0

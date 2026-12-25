@@ -191,8 +191,11 @@ func LegacyNewDecFromStr(str string) (LegacyDec, error) {
 	zeros := strings.Repeat("0", zerosToAdd)
 	combinedStr += zeros
 
-	combined, ok := new(big.Int).SetString(combinedStr, 10) // base 10
-	if !ok {
+	combined, err := parseInteger(combinedStr, 10)
+	if errors.Is(err, errLiteralTooWide) {
+		return LegacyDec{}, fmt.Errorf("out of range: %w", ErrLegacyInvalidDecimalStr)
+	}
+	if err != nil {
 		return LegacyDec{}, fmt.Errorf("failed to set decimal string with base 10: %s", combinedStr)
 	}
 	if neg {
@@ -875,7 +878,10 @@ func (d *LegacyDec) Unmarshal(data []byte) error {
 		d.i = new(big.Int)
 	}
 
-	if err := d.i.UnmarshalText(data); err != nil {
+	if err := unmarshalInteger(d.i, data); err != nil {
+		if errors.Is(err, errLiteralTooWide) {
+			return errors.New("decimal out of range")
+		}
 		return err
 	}
 

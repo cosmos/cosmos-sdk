@@ -38,7 +38,7 @@ Ref: https://github.com/commitizen/conventional-commit-types/blob/v3.0.0/index.j
 
 ### Improvements
 
-* Bound integer and decimal conversions by significant digits while preserving accepted numeric forms.
+* [#27116](https://github.com/cosmos/cosmos-sdk/pull/27116) Bound integer and decimal conversions by significant digits while preserving accepted numeric forms.
 * [#27067](https://github.com/cosmos/cosmos-sdk/pull/27067) Bump indirect dependencies.
 
 ## [math/v1.5.3](https://github.com/cosmos/cosmos-sdk/releases/tag/math/v1.5.3) - 2025-04-04

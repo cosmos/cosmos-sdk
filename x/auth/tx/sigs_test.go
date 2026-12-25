@@ -40,6 +40,48 @@ func TestDecodeMultisignatures(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Equal(t, testSigs, decodedSigs)
+	for _, sig := range decodedSigs {
+		require.Equal(t, len(sig), cap(sig))
+	}
+	require.Same(t, &bz[2], &decodedSigs[0][0])
+}
+
+func TestNestedMultisigLeafOwnership(t *testing.T) {
+	leaf := &signingtypes.SingleSignatureData{
+		SignMode:  signingtypes.SignMode_SIGN_MODE_DIRECT,
+		Signature: []byte("signature"),
+	}
+	inner := &signingtypes.MultiSignatureData{Signatures: []signingtypes.SignatureData{leaf}}
+	outer := &signingtypes.MultiSignatureData{Signatures: []signingtypes.SignatureData{inner, leaf}}
+	mode, encoded := SignatureDataToModeInfoAndSig(outer)
+	decoded, err := ModeInfoAndSigToSignatureData(mode, encoded)
+	require.NoError(t, err)
+	clear(encoded)
+	require.Equal(t, outer, decoded)
+}
+
+func TestDecodeMultisignaturesWireParity(t *testing.T) {
+	for _, encoded := range [][]byte{
+		nil,
+		{0x0a, 0},
+		{0x8a, 0, 0x81, 0, 7},
+		{0x0a, 1, 7, 0x0a, 2, 8, 9},
+		{0x0a, 1, 7, 0x0a, 2},
+		{0x0a, 0x80},
+		{0x08, 1},
+		{0x10, 1, 0x0a},
+		{0x80},
+	} {
+		var want types.MultiSignature
+		wantErr := want.Unmarshal(encoded)
+		got, err := decodeMultisignatures(encoded)
+		if wantErr != nil {
+			require.EqualError(t, err, wantErr.Error())
+			continue
+		}
+		require.NoError(t, err)
+		require.Equal(t, want.Signatures, got)
+	}
 }
 
 func TestModeInfoAndSigToSignatureDataMultisigCountMismatch(t *testing.T) {

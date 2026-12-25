@@ -1,7 +1,10 @@
 package tx
 
 import (
+	"bytes"
 	"fmt"
+
+	"github.com/cosmos/gogoproto/proto"
 
 	"github.com/cosmos/cosmos-sdk/codec"
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
@@ -77,7 +80,13 @@ func ModeInfoAndSigToSignatureData(modeInfo *tx.ModeInfo, sig []byte) (signing.S
 
 		sigv2s := make([]signing.SignatureData, len(sigs))
 		for i, mi := range multi.ModeInfos {
-			sigv2s[i], err = ModeInfoAndSigToSignatureData(mi, sigs[i])
+			// Intermediate messages can borrow the encoded bytes. Keep the
+			// original ownership of each leaf returned to the caller.
+			child := sigs[i]
+			if _, single := mi.Sum.(*tx.ModeInfo_Single_); single {
+				child = bytes.Clone(child)
+			}
+			sigv2s[i], err = ModeInfoAndSigToSignatureData(mi, child)
 			if err != nil {
 				return nil, err
 			}
@@ -93,8 +102,32 @@ func ModeInfoAndSigToSignatureData(modeInfo *tx.ModeInfo, sig []byte) (signing.S
 	}
 }
 
-// decodeMultisignatures safely decodes the raw bytes as a MultiSignature protobuf message
+// decodeMultisignatures returns capacity-limited views into bz for the repeated
+// bytes field in MultiSignature. Match the generated decoder's varint handling
+// and tag and length conversions, including on 32-bit platforms.
 func decodeMultisignatures(bz []byte) ([][]byte, error) {
+	var sigs [][]byte
+	rest := bz
+	for len(rest) > 0 {
+		wire, n := proto.DecodeVarint(rest)
+		if n == 0 || int32(wire>>3) != 1 || wire&7 != 2 {
+			break
+		}
+		size, m := proto.DecodeVarint(rest[n:])
+		body := rest[n+m:]
+		length := int(size)
+		if m == 0 || length < 0 || length > len(body) {
+			break
+		}
+		sigs = append(sigs, body[:length:length])
+		rest = body[length:]
+	}
+	if len(rest) == 0 {
+		return sigs, nil
+	}
+
+	// Delegate malformed and unknown fields to the generated decoder to
+	// preserve its exact errors and their precedence.
 	multisig := cryptotypes.MultiSignature{}
 	err := multisig.Unmarshal(bz)
 	if err != nil {

@@ -325,7 +325,8 @@ func (k Keeper) GetBondedValidatorsByPower(ctx context.Context) ([]types.Validat
 	if err != nil {
 		return nil, err
 	}
-	validators := make([]types.Validator, maxValidators)
+	// Do not size the slice by maxValidators: the param has no upper bound.
+	validators := []types.Validator{}
 
 	iterator, err := k.ValidatorsPowerStoreIterator(ctx)
 	if err != nil {
@@ -333,18 +334,16 @@ func (k Keeper) GetBondedValidatorsByPower(ctx context.Context) ([]types.Validat
 	}
 	defer iterator.Close()
 
-	i := 0
-	for ; iterator.Valid() && i < int(maxValidators); iterator.Next() {
+	for ; iterator.Valid() && len(validators) < int(maxValidators); iterator.Next() {
 		address := iterator.Value()
 		validator := k.mustGetValidator(ctx, address)
 
 		if validator.IsBonded() {
-			validators[i] = validator
-			i++
+			validators = append(validators, validator)
 		}
 	}
 
-	return validators[:i], nil // trim
+	return validators, nil
 }
 
 // ValidatorsPowerStoreIterator returns an iterator for the current validator power store
@@ -431,7 +430,8 @@ func (k Keeper) GetLastValidators(ctx context.Context) (validators []types.Valid
 	if err != nil {
 		return nil, err
 	}
-	validators = make([]types.Validator, maxValidators)
+	// Do not size the slice by maxValidators: the param has no upper bound.
+	validators = []types.Validator{}
 
 	iterator, err := store.Iterator(types.LastValidatorPowerKey, storetypes.PrefixEndBytes(types.LastValidatorPowerKey))
 	if err != nil {
@@ -439,10 +439,9 @@ func (k Keeper) GetLastValidators(ctx context.Context) (validators []types.Valid
 	}
 	defer iterator.Close()
 
-	i := 0
 	for ; iterator.Valid(); iterator.Next() {
 		// sanity check
-		if i >= int(maxValidators) {
+		if len(validators) >= int(maxValidators) {
 			panic("more validators than maxValidators found")
 		}
 
@@ -452,11 +451,10 @@ func (k Keeper) GetLastValidators(ctx context.Context) (validators []types.Valid
 			return nil, err
 		}
 
-		validators[i] = validator
-		i++
+		validators = append(validators, validator)
 	}
 
-	return validators[:i], nil // trim
+	return validators, nil
 }
 
 // GetUnbondingValidators returns a slice of mature validator addresses that

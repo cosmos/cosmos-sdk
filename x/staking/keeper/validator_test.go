@@ -88,6 +88,40 @@ func (s *KeeperTestSuite) TestValidator() {
 	require.Equal(int64(0), resPower)
 }
 
+// The validator getters must not allocate MaxValidators entries up front: the
+// param has no upper bound, and GetLastValidators runs in BeginBlock.
+func (s *KeeperTestSuite) TestValidatorGettersWithHugeMaxValidators() {
+	ctx, keeper := s.ctx, s.stakingKeeper
+	require := s.Require()
+
+	s.setMaxValidators(^uint32(0))
+
+	lastVals, err := keeper.GetLastValidators(ctx)
+	require.NoError(err)
+	require.Empty(lastVals)
+
+	bondedVals, err := keeper.GetBondedValidatorsByPower(ctx)
+	require.NoError(err)
+	require.Empty(bondedVals)
+
+	validator := testutil.NewValidator(s.T(), sdk.ValAddress(PKs[0].Address().Bytes()), PKs[0])
+	validator, _ = validator.AddTokensFromDel(keeper.TokensFromConsensusPower(ctx, 10))
+	require.NoError(keeper.SetValidator(ctx, validator))
+	require.NoError(keeper.SetValidatorByPowerIndex(ctx, validator))
+	s.bankKeeper.EXPECT().SendCoinsFromModuleToModule(gomock.Any(), stakingtypes.NotBondedPoolName, stakingtypes.BondedPoolName, gomock.Any())
+	s.applyValidatorSetUpdates(ctx, keeper, 1)
+
+	lastVals, err = keeper.GetLastValidators(ctx)
+	require.NoError(err)
+	require.Len(lastVals, 1)
+	require.Equal(validator.OperatorAddress, lastVals[0].OperatorAddress)
+
+	bondedVals, err = keeper.GetBondedValidatorsByPower(ctx)
+	require.NoError(err)
+	require.Len(bondedVals, 1)
+	require.Equal(validator.OperatorAddress, bondedVals[0].OperatorAddress)
+}
+
 // This function tests UpdateValidator, GetValidator, GetLastValidators, RemoveValidator
 func (s *KeeperTestSuite) TestValidatorBasics() {
 	ctx, keeper := s.ctx, s.stakingKeeper

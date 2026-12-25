@@ -30,7 +30,8 @@ var (
 )
 
 func newIntegerFromString(s string) (*big.Int, bool) {
-	return new(big.Int).SetString(s, 0)
+	n, err := parseInteger(s, 0)
+	return n, err == nil
 }
 
 func equal(i, i2 *big.Int) bool { return i.Cmp(i2) == 0 }
@@ -74,7 +75,10 @@ func max(i, i2 *big.Int) *big.Int {
 }
 
 func unmarshalText(i *big.Int, text string) error {
-	if err := i.UnmarshalText([]byte(text)); err != nil {
+	if err := unmarshalInteger(i, []byte(text)); err != nil {
+		if errors.Is(err, errLiteralTooWide) {
+			return fmt.Errorf("integer out of range: %s", text)
+		}
 		return err
 	}
 
@@ -500,7 +504,7 @@ func (i *Int) Unmarshal(data []byte) error {
 		i.i = new(big.Int)
 	}
 
-	if err := i.i.UnmarshalText(data); err != nil {
+	if err := unmarshalInteger(i.i, data); err != nil {
 		return err
 	}
 

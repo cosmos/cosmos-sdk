@@ -205,7 +205,10 @@ func (u *Uint) Unmarshal(data []byte) error {
 		u.i = new(big.Int)
 	}
 
-	if err := u.i.UnmarshalText(data); err != nil {
+	if err := unmarshalInteger(u.i, data); err != nil {
+		if errors.Is(err, errLiteralTooWide) && data[0] == '-' {
+			return errors.New("non-positive integer")
+		}
 		return err
 	}
 
@@ -238,8 +241,14 @@ func UintOverflow(i *big.Int) error {
 
 // ParseUint reads a string-encoded Uint value and return a Uint.
 func ParseUint(s string) (Uint, error) {
-	i, ok := new(big.Int).SetString(s, 0)
-	if !ok {
+	i, err := parseInteger(s, 0)
+	if errors.Is(err, errLiteralTooWide) {
+		if s[0] == '-' {
+			return Uint{}, errors.New("non-positive integer")
+		}
+		return Uint{}, err
+	}
+	if err != nil {
 		return Uint{}, fmt.Errorf("cannot convert %q to big.Int", s)
 	}
 	return checkNewUint(i)

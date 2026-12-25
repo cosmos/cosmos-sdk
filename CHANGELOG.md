@@ -67,6 +67,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (x/staking) [#27115](https://github.com/cosmos/cosmos-sdk/pull/27115) `GetLastValidators` and `GetBondedValidatorsByPower` no longer allocate `MaxValidators` entries up front, which ran out of memory in `BeginBlock` when the param was set to a very large value.
 * (client) [#27080](https://github.com/cosmos/cosmos-sdk/pull/27080) Print the Ledger sign-mode fallback notice to stderr to avoid preceding the tx JSON on stdout.
 * (testutil/network) [#27054](https://github.com/cosmos/cosmos-sdk/pull/27054) Retry test network startup with fresh ports when a listen address is taken, and release the package lock and stop the started validators when `New` fails.
 * (x/auth) [GHSA-m5cv-cwvp-25hg](https://github.com/cosmos/cosmos-sdk/security/advisories/GHSA-m5cv-cwvp-25hg) Reject transactions during `CheckTx` and `ReCheckTx` whose `timeout_height` or `timeout_timestamp` equals the last committed block height or time, preventing expired transactions from filling subsequent blocks without paying fees.

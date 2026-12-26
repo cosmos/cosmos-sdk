@@ -38,6 +38,10 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ## Unreleased
 
+### Bug Fixes
+
+* (x/gov) [#27120](https://github.com/cosmos/cosmos-sdk/pull/27120) Print the max deposit period instead of a memory address when it is not positive. The text is stored as the reason why a proposal failed, so it must be the same on all nodes.
+
 ## [v0.53.9](https://github.com/cosmos/cosmos-sdk/releases/tag/v0.53.9) - 2026-12-05
 
 ### Bug Fixes

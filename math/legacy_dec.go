@@ -413,11 +413,13 @@ func (d LegacyDec) QuoRoundUp(d2 LegacyDec) LegacyDec {
 
 // QuoRoundupMut mutable quotient, round up
 func (d LegacyDec) QuoRoundupMut(d2 LegacyDec) LegacyDec {
+	// the exact quotient is positive when both operands have the same sign
+	positive := d.i.Sign() == d2.i.Sign()
 	// multiply precision twice
 	d.i.Mul(d.i, precisionReuse)
 	_, rem := d.i.QuoRem(d.i, d2.i, big.NewInt(0))
-	if rem.Sign() > 0 && d.IsNegative() == d2.IsNegative() ||
-		rem.Sign() < 0 && d.IsNegative() != d2.IsNegative() {
+	// QuoRem truncates toward zero, which already rounds a negative quotient up
+	if rem.Sign() != 0 && positive {
 		d.i.Add(d.i, oneInt)
 	}
 	d.assertInValidRange()

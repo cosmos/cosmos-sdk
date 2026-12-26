@@ -724,6 +724,31 @@ func BenchmarkLegacyQuoRoundupMut(b *testing.B) {
 	sink = (interface{})(nil)
 }
 
+func TestQuoRoundUpSigns(t *testing.T) {
+	tests := []struct {
+		d1, d2, exp string
+	}{
+		{"1", "3", "0.333333333333333334"},
+		{"-1", "-3", "0.333333333333333334"},
+		{"-1", "3", "-0.333333333333333333"},
+		{"1", "-3", "-0.333333333333333333"},
+		{"-2", "3", "-0.666666666666666666"},
+		{"2", "-3", "-0.666666666666666666"},
+		{"-10", "3", "-3.333333333333333333"},
+		{"-7", "2", "-3.500000000000000000"},
+		{"0.000000000000000001", "3", "0.000000000000000001"},
+		{"-0.000000000000000001", "3", "0.000000000000000000"},
+	}
+	for _, tc := range tests {
+		d1 := math.LegacyMustNewDecFromStr(tc.d1)
+		d2 := math.LegacyMustNewDecFromStr(tc.d2)
+		res := d1.QuoRoundUp(d2)
+		require.Equal(t, tc.exp, res.String(), "%s / %s", tc.d1, tc.d2)
+		// rounding up never gives less than truncating
+		require.True(t, res.GTE(d1.QuoTruncate(d2)), "%s / %s", tc.d1, tc.d2)
+	}
+}
+
 func TestFormatDec(t *testing.T) {
 	type decimalTest []string
 	var testcases []decimalTest

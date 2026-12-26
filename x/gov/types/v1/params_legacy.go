@@ -36,7 +36,7 @@ func validateDepositParams(i any) error {
 		return fmt.Errorf("invalid minimum deposit: %s", v.MinDeposit)
 	}
 	if v.MaxDepositPeriod == nil || v.MaxDepositPeriod.Seconds() <= 0 {
-		return fmt.Errorf("maximum deposit period must be positive: %d", v.MaxDepositPeriod)
+		return fmt.Errorf("maximum deposit period must be positive: %s", v.MaxDepositPeriod)
 	}
 
 	return nil

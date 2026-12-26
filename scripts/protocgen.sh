@@ -42,6 +42,9 @@ if [ -d store/v2 ]; then
   rm -rf store/v2
 fi
 
+# Generate compact JSON for bank genesis from the updated gogo structs.
+go run ./scripts/genprotojson
+
 go mod tidy
 
 ./scripts/protocgen-pulsar.sh

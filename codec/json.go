@@ -25,6 +25,12 @@ func ProtoMarshalJSON(msg proto.Message, resolver jsonpb.AnyResolver) ([]byte, e
 		return nil, err
 	}
 
+	// Generated encoders implement the same OrigName and EmitDefaults
+	// settings as jm. Keep the generic path for all other messages.
+	if generated, ok := msg.(interface{ MarshalSDKProtoJSON() ([]byte, error) }); ok {
+		return generated.MarshalSDKProtoJSON()
+	}
+
 	buf := new(bytes.Buffer)
 	if err := jm.Marshal(buf, msg); err != nil {
 		return nil, err

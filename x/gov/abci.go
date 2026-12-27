@@ -143,6 +143,13 @@ func EndBlocker(ctx sdk.Context, keeper *keeper.Keeper) error {
 				return err
 			}
 
+			// Tally no longer removes the votes it read, because the gov query
+			// server computes tallies for proposals that are still in their
+			// voting period. Finalization removes them here instead.
+			if err := keeper.DeleteVotes(ctx, proposal.Id); err != nil {
+				return err
+			}
+
 			// If an expedited proposal fails, we do not want to update
 			// the deposit at this point since the proposal is converted to regular.
 			// As a result, the deposits are either deleted or refunded in all cases

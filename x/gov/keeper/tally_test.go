@@ -13,7 +13,11 @@ import (
 	v1 "github.com/cosmos/cosmos-sdk/x/gov/types/v1"
 )
 
-func TestVoteRemovalAfterTally(t *testing.T) {
+// TestTallyKeepsVotesAndDeleteVotesRemovesThem verifies that computing a tally
+// leaves the votes in state, so that a caller such as the gov query server can
+// compute a tally for a proposal that is still in its voting period without
+// deleting the votes it read, and that finalization removes them explicitly.
+func TestTallyKeepsVotesAndDeleteVotesRemovesThem(t *testing.T) {
 	govKeeper, authKeeper, bankKeeper, stakingKeeper, _, _, _, ctx := setupGovKeeper(t)
 	authKeeper.EXPECT().AddressCodec().Return(address.NewBech32Codec("cosmos")).AnyTimes()
 	stakingKeeper.EXPECT().ValidatorAddressCodec().Return(address.NewBech32Codec("cosmos")).AnyTimes()
@@ -48,16 +52,27 @@ func TestVoteRemovalAfterTally(t *testing.T) {
 	_, _, _, err = govKeeper.Tally(ctx, proposal)
 	require.NoError(t, err)
 
+	// the tally must not delete the votes it read
+	for i, addr := range addrs {
+		vote, err := govKeeper.Votes.Get(ctx, collections.Join(proposalID, addr))
+		require.NoError(t, err, "Vote for address %d should still exist after tally", i)
+		require.NotNil(t, vote, "Vote for address %d should not be nil after tally", i)
+	}
+
+	// finalization removes them explicitly
+	require.NoError(t, govKeeper.DeleteVotes(ctx, proposalID))
+
 	// votes should be deleted.
 	for i, addr := range addrs {
 		_, err := govKeeper.Votes.Get(ctx, collections.Join(proposalID, addr))
-		require.Error(t, err, "Vote for address %d should be removed after tally", i)
-		require.ErrorIs(t, err, collections.ErrNotFound, "Error should be ErrNotFound for address %d after tally", i)
+		require.Error(t, err, "Vote for address %d should be removed after DeleteVotes", i)
+		require.ErrorIs(t, err, collections.ErrNotFound, "Error should be ErrNotFound for address %d after DeleteVotes", i)
 	}
 }
 
-// TestMultipleProposalsVoteRemoval verifies that votes for one proposal are removed
-// while votes for another proposal are preserved during tallying
+// TestMultipleProposalsVoteRemoval verifies that tallying one proposal leaves
+// every proposal's votes in place, and that removing the votes of one proposal
+// does not touch the votes of another.
 func TestMultipleProposalsVoteRemoval(t *testing.T) {
 	govKeeper, authKeeper, bankKeeper, stakingKeeper, _, _, _, ctx := setupGovKeeper(t)
 	authKeeper.EXPECT().AddressCodec().Return(address.NewBech32Codec("cosmos")).AnyTimes()
@@ -103,12 +118,22 @@ func TestMultipleProposalsVoteRemoval(t *testing.T) {
 
 	// check votes
 	for _, addr := range addrs {
-		// proposal1 votes should be deleted
+		// the tally leaves both proposals' votes in place
+		_, err := govKeeper.Votes.Get(ctx, collections.Join(proposal1ID, addr))
+		require.NoError(t, err)
+
+		// proposal2 votes should still exist.
+		_, err = govKeeper.Votes.Get(ctx, collections.Join(proposal2ID, addr))
+		require.NoError(t, err)
+	}
+
+	// removing proposal1's votes at finalization leaves proposal2 alone
+	require.NoError(t, govKeeper.DeleteVotes(ctx, proposal1ID))
+	for _, addr := range addrs {
 		_, err := govKeeper.Votes.Get(ctx, collections.Join(proposal1ID, addr))
 		require.Error(t, err)
 		require.ErrorIs(t, err, collections.ErrNotFound)
 
-		// proposal2 votes should still exist.
 		_, err = govKeeper.Votes.Get(ctx, collections.Join(proposal2ID, addr))
 		require.NoError(t, err)
 	}

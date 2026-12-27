@@ -61,7 +61,6 @@ func NewDefaultCalculateVoteResultsAndVotingPower(sk types.StakingKeeper) Calcul
 		results[v1.OptionNoWithVeto] = math.LegacyZeroDec()
 
 		rng := collections.NewPrefixedPairRange[uint64, sdk.AccAddress](proposal.Id)
-		votesToRemove := []collections.Pair[uint64, sdk.AccAddress]{}
 		err = k.Votes.Walk(ctx, rng, func(key collections.Pair[uint64, sdk.AccAddress], vote v1.Vote) (bool, error) {
 			// if validator, just record it in the map
 			voter, err := k.authKeeper.AddressCodec().StringToBytes(vote.Voter)
@@ -105,19 +104,15 @@ func NewDefaultCalculateVoteResultsAndVotingPower(sk types.StakingKeeper) Calcul
 				return false, err
 			}
 
-			votesToRemove = append(votesToRemove, key)
 			return false, nil
 		})
 		if err != nil {
 			return math.LegacyZeroDec(), math.ZeroInt(), nil, fmt.Errorf("error while iterating delegations: %w", err)
 		}
 
-		// remove all votes from store
-		for _, key := range votesToRemove {
-			if err := k.Votes.Remove(ctx, key); err != nil {
-				return math.LegacyDec{}, math.ZeroInt(), nil, fmt.Errorf("error while removing vote (%d/%s): %w", key.K1(), key.K2(), err)
-			}
-		}
+		// NOTE: the votes are deliberately left in the store here. Tally is
+		// also reached from the gov query server, and a query must not delete
+		// state. Finalization removes the votes through Keeper.DeleteVotes.
 
 		// iterate over the validators again to tally their voting power
 		for _, val := range validators {

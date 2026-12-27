@@ -60,8 +60,10 @@ func (k Keeper) AddVote(ctx context.Context, proposalID uint64, voterAddr sdk.Ac
 	return nil
 }
 
-// deleteVotes deletes all the votes from a given proposalID.
-func (k Keeper) deleteVotes(ctx context.Context, proposalID uint64) error {
+// DeleteVotes deletes all the votes from a given proposalID. It is called when
+// a proposal is finalized or canceled, never from the tally itself, so that a
+// caller computing a tally does not remove the votes it read.
+func (k Keeper) DeleteVotes(ctx context.Context, proposalID uint64) error {
 	rng := collections.NewPrefixedPairRange[uint64, sdk.AccAddress](proposalID)
 	err := k.Votes.Clear(ctx, rng)
 	if err != nil {

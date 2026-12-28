@@ -2,9 +2,12 @@ package services
 
 import (
 	"context"
+	"strconv"
+	"strings"
 
 	gogogrpc "github.com/cosmos/gogoproto/grpc"
 	"github.com/cosmos/gogoproto/proto"
+	"github.com/iancoleman/strcase"
 	"google.golang.org/grpc"
 	protobuf "google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -48,8 +51,7 @@ func ExtractAutoCLIOptions(appModules map[string]any) map[string]*autocliv1.Modu
 
 		cfg := &autocliConfigurator{}
 
-		// try to auto-discover options based on the last msg and query
-		// services registered for the module
+		// Discover the msg and query services registered for the module.
 		if mod, ok := mod.(module.HasServices); ok {
 			mod.RegisterServices(cfg)
 		}
@@ -66,24 +68,10 @@ func ExtractAutoCLIOptions(appModules map[string]any) map[string]*autocliv1.Modu
 			panic(cfg.Error())
 		}
 
-		haveServices := false
-		modOptions := &autocliv1.ModuleOptions{}
-		if cfg.msgServer.serviceName != "" {
-			haveServices = true
-			modOptions.Tx = &autocliv1.ServiceCommandDescriptor{
-				Service: cfg.msgServer.serviceName,
-			}
-		}
-
-		if cfg.queryServer.serviceName != "" {
-			haveServices = true
-			modOptions.Query = &autocliv1.ServiceCommandDescriptor{
-				Service: cfg.queryServer.serviceName,
-			}
-		}
-
-		if haveServices {
-			moduleOptions[modName] = modOptions
+		tx := cfg.msgServer.commandDescriptor()
+		query := cfg.queryServer.commandDescriptor()
+		if tx != nil || query != nil {
+			moduleOptions[modName] = &autocliv1.ModuleOptions{Tx: tx, Query: query}
 		}
 	}
 	return moduleOptions
@@ -132,13 +120,69 @@ func (a *autocliConfigurator) RegisterService(sd *grpc.ServiceDesc, ss any) {
 }
 func (a *autocliConfigurator) Error() error { return nil }
 
-// autocliServiceRegistrar is used to capture the service name for registered services
 type autocliServiceRegistrar struct {
-	serviceName string
+	services []*grpc.ServiceDesc
 }
 
 func (a *autocliServiceRegistrar) RegisterService(sd *grpc.ServiceDesc, _ any) {
-	a.serviceName = sd.ServiceName
+	a.services = append(a.services, sd)
+}
+
+func (a *autocliServiceRegistrar) commandDescriptor() *autocliv1.ServiceCommandDescriptor {
+	if len(a.services) == 0 {
+		return nil
+	}
+
+	// Keep the last service at the module level for compatibility.
+	last := len(a.services) - 1
+	primary := a.services[last]
+	desc := &autocliv1.ServiceCommandDescriptor{Service: primary.ServiceName}
+	if last == 0 {
+		return desc
+	}
+
+	used := map[string]struct{}{"help": {}}
+	for _, method := range primary.Methods {
+		used[commandNameKey(method.MethodName)] = struct{}{}
+	}
+	for _, stream := range primary.Streams {
+		used[commandNameKey(stream.StreamName)] = struct{}{}
+	}
+	seen := map[string]struct{}{primary.ServiceName: {}}
+	packageNameReplacer := strings.NewReplacer(".", "-", "_", "-")
+	for _, service := range a.services[:last] {
+		if _, exists := seen[service.ServiceName]; exists {
+			continue
+		}
+		seen[service.ServiceName] = struct{}{}
+
+		fullName := protoreflect.FullName(service.ServiceName)
+		name := strings.Trim(strcase.ToKebab(string(fullName.Name())), "-")
+		if name == "" {
+			name = "service"
+		}
+		if _, exists := used[commandNameKey(name)]; exists {
+			pkg := strings.ToLower(string(fullName.Parent()))
+			base := strings.TrimLeft(packageNameReplacer.Replace(pkg)+"-"+name, "-")
+			name = base
+			for suffix := 2; ; suffix++ {
+				if _, exists := used[commandNameKey(name)]; !exists {
+					break
+				}
+				name = base + "-" + strconv.Itoa(suffix)
+			}
+		}
+		used[commandNameKey(name)] = struct{}{}
+		if desc.SubCommands == nil {
+			desc.SubCommands = make(map[string]*autocliv1.ServiceCommandDescriptor)
+		}
+		desc.SubCommands[name] = &autocliv1.ServiceCommandDescriptor{Service: service.ServiceName}
+	}
+	return desc
+}
+
+func commandNameKey(name string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(strings.ToLower(name), "-", ""), "_", "")
 }
 
 var _ autocliv1.QueryServer = &AutoCLIQueryService{}

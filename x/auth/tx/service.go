@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	gogogrpc "github.com/cosmos/gogoproto/grpc"
 	"github.com/golang/protobuf/proto" //nolint:staticcheck // needed for testing
 	"github.com/grpc-ecosystem/grpc-gateway/runtime"
+	"golang.org/x/sync/singleflight"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -42,6 +44,15 @@ func NewTxServer(clientCtx client.Context, simulate baseAppSimulateFn, interface
 
 var _ txtypes.ServiceServer = txServer{}
 
+// MaxTxSearches is how many searches GetTxsEvent runs at once; it refuses
+// more. A search outlives a caller that gave up, so retries would pile up.
+var MaxTxSearches int64 = 4
+
+var (
+	txSearches     atomic.Int64       // in progress
+	sameTxSearches singleflight.Group // callers asking the same share one
+)
+
 // GetTxsEvent implements the ServiceServer.TxsByEvents RPC method.
 func (s txServer) GetTxsEvent(_ context.Context, req *txtypes.GetTxsEventRequest) (*txtypes.GetTxsEventResponse, error) {
 	if req == nil {
@@ -50,10 +61,22 @@ func (s txServer) GetTxsEvent(_ context.Context, req *txtypes.GetTxsEventRequest
 
 	orderBy := parseOrderBy(req.OrderBy)
 
-	result, err := QueryTxsByEvents(s.clientCtx, int(req.Page), int(req.Limit), req.Query, orderBy)
+	key := fmt.Sprintf("%d/%d/%s/%s", req.Page, req.Limit, orderBy, req.Query)
+	res, err, _ := sameTxSearches.Do(key, func() (any, error) {
+		defer txSearches.Add(-1)
+		if txSearches.Add(1) > MaxTxSearches {
+			return nil, status.Error(codes.ResourceExhausted, "too many tx searches in progress")
+		}
+		result, err := QueryTxsByEvents(s.clientCtx, int(req.Page), int(req.Limit), req.Query, orderBy)
+		if err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		return result, nil
+	})
 	if err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, err
 	}
+	result := res.(*sdk.SearchTxsResult)
 
 	txsList := make([]*txtypes.Tx, len(result.Txs))
 	for i, tx := range result.Txs {

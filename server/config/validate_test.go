@@ -62,7 +62,7 @@ func TestValidateConfigFile(t *testing.T) {
 			}
 
 			// Validation is read-only. If it ever learns to write, these two
-			// checks will snitch on it.
+			// checks will catch it.
 			contents, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, tc.content, string(contents))

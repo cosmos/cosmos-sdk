@@ -138,8 +138,34 @@ func TestConfigValidate(t *testing.T) {
 }
 
 func TestConfigValidateRejectsPathLikeAppName(t *testing.T) {
-	_, err := executeConfigValidate(t, "../../etc/passwd", "--home", t.TempDir())
-	require.ErrorContains(t, err, "invalid app name")
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "app.toml")
+	require.NoError(t, os.WriteFile(configPath, []byte(validAppConfig), 0o600))
+
+	for name, args := range map[string][]string{
+		"default path":    {"../../etc/passwd", "--home", t.TempDir()},
+		"explicit config": {"../../etc/passwd", "--config", configPath},
+		"empty name":      {"", "--home", t.TempDir()},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := executeConfigValidate(t, args...)
+			require.ErrorContains(t, err, "invalid app name")
+		})
+	}
+}
+
+func TestConfigValidateIgnoresEnvironment(t *testing.T) {
+	// The command validates the file as written, not as an environment
+	// variable would make it look.
+	t.Setenv("SIMD_MINIMUM_GAS_PRICES", "0.1stake")
+	t.Setenv("MINIMUM_GAS_PRICES", "0.1stake")
+
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "app.toml")
+	require.NoError(t, os.WriteFile(configPath, []byte("minimum-gas-prices = \"\"\n"), 0o600))
+
+	_, err := executeConfigValidate(t, "app", "--config", configPath)
+	require.ErrorContains(t, err, "set min gas price")
 }
 
 // simd builds a throwaway app while constructing its command tree, and that app

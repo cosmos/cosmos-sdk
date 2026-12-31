@@ -54,6 +54,10 @@ is checked, application-specific settings are ignored.`,
 // configValidatePath returns the config file to validate: the explicit path
 // from --config, or <home>/config/<app>.toml otherwise.
 func configValidatePath(cmd *cobra.Command, app string) (string, error) {
+	if !filepath.IsLocal(app) {
+		return "", fmt.Errorf("invalid app name %q: want a plain name, not a path", app)
+	}
+
 	if configPath, _ := cmd.Flags().GetString(flagConfig); configPath != "" {
 		return configPath, nil
 	}
@@ -61,9 +65,6 @@ func configValidatePath(cmd *cobra.Command, app string) (string, error) {
 	home, err := cmd.Flags().GetString(flags.FlagHome)
 	if err != nil {
 		return "", err
-	}
-	if !filepath.IsLocal(app) {
-		return "", fmt.Errorf("invalid app name %q: want a plain name, not a path", app)
 	}
 
 	return filepath.Join(home, "config", app+".toml"), nil

@@ -108,25 +108,56 @@ func TestConfigValidate(t *testing.T) {
 			out, err := executeConfigValidate(t, args...)
 			if tc.wantErr != "" {
 				require.ErrorContains(t, err, tc.wantErr)
-				return
+			} else {
+				require.NoError(t, err)
+				require.Contains(t, out, "is a valid SDK config")
 			}
-			require.NoError(t, err)
-			require.Contains(t, out, "is a valid SDK config")
 
-			// Nothing was harmed during the validation: the file is exactly as we
-			// left it, and no new files or directories appeared.
-			contents, readErr := os.ReadFile(configPath)
-			require.NoError(t, readErr)
-			require.Equal(t, tc.content, string(contents))
+			// Nothing was harmed by the validation, whether it passed or failed:
+			// an existing file is exactly as we left it, and the directories we
+			// pointed the command at did not appear out of thin air.
+			if tc.content != "" {
+				contents, readErr := os.ReadFile(configPath)
+				require.NoError(t, readErr)
+				require.Equal(t, tc.content, string(contents))
+			}
 
 			if tc.explicit {
 				_, statErr := os.Stat(untouchedHome)
 				require.True(t, os.IsNotExist(statErr), "validation created the home directory")
-			} else {
+			} else if tc.content != "" {
 				entries, readDirErr := os.ReadDir(filepath.Join(home, "config"))
 				require.NoError(t, readDirErr)
 				require.Len(t, entries, 1)
+			} else {
+				_, statErr := os.Stat(home)
+				require.True(t, os.IsNotExist(statErr), "validation created a home directory")
 			}
 		})
 	}
+}
+
+func TestConfigValidateRejectsPathLikeAppName(t *testing.T) {
+	_, err := executeConfigValidate(t, "../../etc/passwd", "--home", t.TempDir())
+	require.ErrorContains(t, err, "invalid app name")
+}
+
+// simd builds a throwaway app while constructing its command tree, and that app
+// uses the same default home as the binary itself. Validation must not leave
+// anything in it, no matter how the home was chosen.
+func TestConfigValidateDoesNotCreateDefaultHome(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "fresh-home")
+	defaultHome := simapp.DefaultNodeHome
+	simapp.DefaultNodeHome = home
+	t.Cleanup(func() { simapp.DefaultNodeHome = defaultHome })
+
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "app.toml")
+	require.NoError(t, os.WriteFile(configPath, []byte(validAppConfig), 0o600))
+
+	_, err := executeConfigValidate(t, "app", "--config", configPath, "--home", home)
+	require.NoError(t, err)
+
+	_, statErr := os.Stat(home)
+	require.True(t, os.IsNotExist(statErr), "validation created files in its default home")
 }

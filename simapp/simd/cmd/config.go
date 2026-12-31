@@ -13,8 +13,8 @@ import (
 const flagConfig = "config"
 
 // configValidateCmd returns a command that checks the SDK-owned settings of an
-// app.toml file without starting or initializing a node. Think of it as a
-// pre-flight check that never leaves the ground.
+// app.toml file without starting or initializing a node and without writing
+// anything to disk.
 func configValidateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "validate <app>",
@@ -27,9 +27,9 @@ variables and CLI flags do not change the result. Only the SDK part of the file
 is checked, application-specific settings are ignored.`,
 		Example: "  simd config validate app --config ./candidate-app.toml",
 		Args:    cobra.ExactArgs(1),
-		// The root persistent pre-run is a busy bee: it creates the config
-		// directory and writes missing config files. A validation command has
-		// no business doing any of that, so it opts out.
+		// The root persistent pre-run creates the config directory and writes
+		// missing config files. Validation has no business doing either, so it
+		// opts out.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(cmd *cobra.Command, args []string) error {
 			configPath, err := configValidatePath(cmd, args[0])
@@ -38,7 +38,7 @@ is checked, application-specific settings are ignored.`,
 			}
 
 			if err := serverconfig.ValidateConfigFile(configPath); err != nil {
-				return fmt.Errorf("invalid config %s: %w", configPath, err)
+				return fmt.Errorf("invalid config %q: %w", configPath, err)
 			}
 
 			fmt.Fprintln(cmd.OutOrStdout(), configPath, "is a valid SDK config")
@@ -61,6 +61,9 @@ func configValidatePath(cmd *cobra.Command, app string) (string, error) {
 	home, err := cmd.Flags().GetString(flags.FlagHome)
 	if err != nil {
 		return "", err
+	}
+	if !filepath.IsLocal(app) {
+		return "", fmt.Errorf("invalid app name %q: want a plain name, not a path", app)
 	}
 
 	return filepath.Join(home, "config", app+".toml"), nil

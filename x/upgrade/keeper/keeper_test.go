@@ -2,6 +2,7 @@ package keeper_test
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -94,6 +95,20 @@ func (s *KeeperTestSuite) TestReadUpgradeInfoFromDisk() {
 	s.Require().NoError(s.upgradeKeeper.DumpUpgradeInfoToDisk(101, expected))
 	_, err = s.upgradeKeeper.ReadUpgradeInfoFromDisk()
 	s.Require().ErrorContains(err, "name cannot be empty: invalid request")
+}
+
+func (s *KeeperTestSuite) TestReadUpgradeInfoFromDiskDoesNotCreateDataDir() {
+	// Reading the upgrade info is what every app does on startup, before it
+	// even knows which command the user ran. It must leave the disk alone.
+	home := filepath.Join(s.T().TempDir(), "fresh-home")
+	key := storetypes.NewKVStoreKey(types.StoreKey)
+	k := keeper.NewKeeper(map[int64]bool{}, runtime.NewKVStoreService(key), s.encCfg.Codec, home, nil, "")
+
+	_, err := k.ReadUpgradeInfoFromDisk()
+	s.Require().NoError(err)
+
+	_, err = os.Stat(filepath.Join(home, "data"))
+	s.Require().True(os.IsNotExist(err), "reading upgrade info created %s", filepath.Join(home, "data"))
 }
 
 func (s *KeeperTestSuite) TestScheduleUpgrade() {

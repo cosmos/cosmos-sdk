@@ -531,6 +531,10 @@ func (k Keeper) DumpUpgradeInfoToDisk(height int64, p types.Plan) error {
 		return err
 	}
 
+	if err := os.MkdirAll(filepath.Dir(upgradeInfoFilePath), os.ModePerm); err != nil {
+		return fmt.Errorf("could not create directory %q: %w", filepath.Dir(upgradeInfoFilePath), err)
+	}
+
 	upgradeInfo := types.Plan{
 		Name:   p.Name,
 		Height: height,
@@ -544,20 +548,16 @@ func (k Keeper) DumpUpgradeInfoToDisk(height int64, p types.Plan) error {
 	return os.WriteFile(upgradeInfoFilePath, info, 0o600)
 }
 
-// GetUpgradeInfoPath returns the upgrade info file path
+// GetUpgradeInfoPath returns the path of the upgrade info file. It only builds
+// the path; callers that write the file create the directory themselves, so
+// reading the upgrade info stays side-effect free.
 func (k Keeper) GetUpgradeInfoPath() (string, error) {
-	upgradeInfoFileDir := filepath.Join(k.homePath, "data")
-	if err := os.MkdirAll(upgradeInfoFileDir, os.ModePerm); err != nil {
-		return "", fmt.Errorf("could not create directory %q: %w", upgradeInfoFileDir, err)
-	}
-
-	return filepath.Join(upgradeInfoFileDir, types.UpgradeInfoFilename), nil
+	return filepath.Join(k.homePath, "data", types.UpgradeInfoFilename), nil
 }
 
 // ReadUpgradeInfoFromDisk returns the name and height of the upgrade which is
 // written to disk by the old binary when panicking. An error is returned if
-// the upgrade path directory cannot be created or if the file exists and
-// cannot be read or if the upgrade info fails to unmarshal.
+// the file exists and cannot be read or if the upgrade info fails to unmarshal.
 func (k Keeper) ReadUpgradeInfoFromDisk() (types.Plan, error) {
 	var upgradeInfo types.Plan
 

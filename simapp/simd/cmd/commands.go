@@ -108,11 +108,14 @@ func initRootCmd(
 	debugCmd := debug.Cmd()
 	debugCmd.AddCommand(decodeStateCmd())
 
+	configCmd := confixcmd.ConfigCommand()
+	configCmd.AddCommand(configValidateCmd())
+
 	rootCmd.AddCommand(
 		genutilcli.InitCmd(basicManager, simapp.DefaultNodeHome),
 		NewTestnetCmd(basicManager, banktypes.GenesisBalancesIterator{}),
 		debugCmd,
-		confixcmd.ConfigCommand(),
+		configCmd,
 		pruning.Cmd(newApp, simapp.DefaultNodeHome),
 		snapshot.Cmd(newApp),
 		NewBankSpeedTest(),

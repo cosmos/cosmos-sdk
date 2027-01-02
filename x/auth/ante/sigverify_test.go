@@ -512,3 +512,99 @@ func TestIncrementSequenceDecorator(t *testing.T) {
 		})
 	}
 }
+
+func TestSigVerifyDisabledWithMissingPubKey(t *testing.T) {
+	params := types.DefaultParams()
+
+	testCases := []struct {
+		name        string
+		sigverify   bool
+		simulate    bool
+		accountKey  cryptotypes.PubKey
+		wantErr     error
+		wantKeyType string
+		wantGas     uint64
+	}{
+		{
+			name:        "sigverify disabled, no pubkey in tx or account",
+			sigverify:   false,
+			wantKeyType: "secp256k1",
+			wantGas:     params.SigVerifyCostSecp256k1,
+		},
+		{
+			name:        "sigverify disabled, pubkey only on account",
+			sigverify:   false,
+			accountKey:  ed25519.GenPrivKey().PubKey(),
+			wantKeyType: "ed25519",
+			wantGas:     params.SigVerifyCostED25519,
+		},
+		{
+			name:        "sigverify disabled while simulating",
+			sigverify:   false,
+			simulate:    true,
+			wantKeyType: "secp256k1",
+			wantGas:     params.SigVerifyCostSecp256k1,
+		},
+		{
+			name:      "sigverify enabled, no pubkey",
+			sigverify: true,
+			wantErr:   sdkerrors.ErrInvalidPubKey,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			suite := SetupTestSuite(t, true)
+			suite.txBuilder = suite.clientCtx.TxConfig.NewTxBuilder()
+
+			addr := sdk.AccAddress(ed25519.GenPrivKey().PubKey().Address())
+			if tc.accountKey != nil {
+				addr = sdk.AccAddress(tc.accountKey.Address())
+			}
+			acc := suite.accountKeeper.NewAccountWithAddress(suite.ctx, addr)
+			require.NoError(t, acc.SetAccountNumber(1000))
+			if tc.accountKey != nil {
+				require.NoError(t, acc.SetPubKey(tc.accountKey))
+			}
+			suite.accountKeeper.SetAccount(suite.ctx, acc)
+
+			require.NoError(t, suite.txBuilder.SetMsgs(testdata.NewTestMsg(addr)))
+			suite.txBuilder.SetFeeAmount(testdata.NewTestFeeAmount())
+			suite.txBuilder.SetGasLimit(testdata.NewTestGasLimit())
+			// The client left the pubkey out of the signer info.
+			require.NoError(t, suite.txBuilder.SetSignatures(signing.SignatureV2{
+				Data: &signing.SingleSignatureData{SignMode: signing.SignMode_SIGN_MODE_DIRECT},
+			}))
+			tx := suite.txBuilder.GetTx()
+
+			var consumedKey cryptotypes.PubKey
+			consumeGas := func(meter storetypes.GasMeter, sig signing.SignatureV2, params types.Params) error {
+				consumedKey = sig.PubKey
+				return ante.DefaultSigVerificationGasConsumer(meter, sig, params)
+			}
+
+			spkd := ante.NewSetPubKeyDecorator(suite.accountKeeper)
+			svgc := ante.NewSigGasConsumeDecorator(suite.accountKeeper, consumeGas)
+			svd := ante.NewSigVerificationDecorator(suite.accountKeeper, suite.clientCtx.TxConfig.SignModeHandler())
+			antehandler := sdk.ChainAnteDecorators(spkd, svgc, svd)
+
+			ctx := suite.ctx.WithIsSigverifyTx(tc.sigverify)
+			before := ctx.GasMeter().GasConsumed()
+			newCtx, err := antehandler(ctx, tx, tc.simulate)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.GreaterOrEqual(t, newCtx.GasMeter().GasConsumed()-before, tc.wantGas)
+			switch tc.wantKeyType {
+			case "secp256k1":
+				_, ok := consumedKey.(*secp256k1.PubKey)
+				require.True(t, ok, "expected secp256k1 key, got %T", consumedKey)
+			case "ed25519":
+				_, ok := consumedKey.(*ed25519.PubKey)
+				require.True(t, ok, "expected ed25519 key, got %T", consumedKey)
+			}
+		})
+	}
+}

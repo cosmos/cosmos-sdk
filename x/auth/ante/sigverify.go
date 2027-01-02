@@ -161,7 +161,7 @@ func (spkd SetPubKeyDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simulate b
 
 // SigGasConsumeDecorator consumes parameter-defined amount of gas for each signature according to the passed-in SignatureVerificationGasConsumer function
 // before calling the next AnteHandler
-// CONTRACT: Pubkeys are set in context for all signers before this decorator runs
+// CONTRACT: Pubkeys are set in context for all signers before this decorator runs, unless sigverify is disabled in the context
 // CONTRACT: Tx must implement SigVerifiableTx interface
 type SigGasConsumeDecorator struct {
 	ak             AccountKeeper
@@ -210,7 +210,9 @@ func (sgcd SigGasConsumeDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simula
 		// account's pubkey is nil, both signature verification and gasKVStore.Set()
 		// shall consume the largest amount, i.e. it takes more gas to verify
 		// secp256k1 keys than ed25519 ones.
-		if simulate && pubKey == nil {
+		// The same applies when signature verification is disabled: the signer
+		// info may omit the pubkey and the account may not have one yet.
+		if (simulate || !ctx.IsSigverifyTx()) && pubKey == nil {
 			pubKey = simSecp256k1Pubkey
 		}
 
@@ -236,7 +238,7 @@ func (sgcd SigGasConsumeDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simula
 // As of Cosmos SDK v0.53.0, the SigVerificationDecorator will also verify the validity of unordered transactions.
 // This involves ensuring the TTL is valid, and that the unordered nonce has not been used previously.
 //
-// CONTRACT: Pubkeys are set in context for all signers before this decorator runs
+// CONTRACT: Pubkeys are set in context for all signers before this decorator runs, unless sigverify is disabled in the context
 // CONTRACT: Tx must implement SigVerifiableTx interface
 type SigVerificationDecorator struct {
 	ak                   AccountKeeper
@@ -361,7 +363,7 @@ func (svd SigVerificationDecorator) AnteHandle(ctx sdk.Context, tx sdk.Tx, simul
 
 		// retrieve pubkey
 		pubKey := acc.GetPubKey()
-		if !simulate && pubKey == nil {
+		if !simulate && pubKey == nil && ctx.IsSigverifyTx() {
 			return ctx, errorsmod.Wrap(sdkerrors.ErrInvalidPubKey, "pubkey on account is not set")
 		}
 
